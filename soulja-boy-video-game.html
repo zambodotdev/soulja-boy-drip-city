@@ -761,6 +761,19 @@
         .hud-top-left .stat.bump .val { animation: none !important; }
       }
     </style>
+    <style id="swarm-fixes">
+      /* SWARM-1 — button reliability, cluster floor, hit expansion, pause gate */
+      #mission, #big-pop, #foot-hint, #boss-bar, .poster-shade, #poster .sky, #hud { pointer-events: none !important; }
+      #touch { pointer-events: none; }
+      .tbtn { position: relative; }
+      .tbtn::after { content: ""; position: absolute; inset: -8px; border-radius: 50%; }
+      #stick { bottom: max(env(safe-area-inset-bottom, 0px), 34px); }
+      .tbtns { bottom: max(env(safe-area-inset-bottom, 0px), 34px); }
+      body.playing.paused #touch { display: none !important; }
+      body.playing.paused #sys-btns { display: none !important; }
+      #build-stamp { margin-top: 6px; font-size: 9px; font-weight: 700; letter-spacing: .22em; color: rgba(255,255,255,.5); }
+      html, body, #wrap { height: var(--app-h, 100vh); height: var(--app-h, 100dvh); }
+    </style>
     <style id="premium-v7">
       /* PREMIUM SWEEP — every screen change eases, nothing cuts */
       #over.show { animation: overIn .5s cubic-bezier(.16,1,.3,1) both; }
@@ -845,6 +858,7 @@
           <button id="btn-play" type="button">▶ TAP TO PLAY</button>
           <div class="poster-controls" id="poster-controls">You spawn in the lowrider, already rolling. Grab the cash, blast the haters, lose the cops.<br /><b>WASD / arrows</b> move &nbsp;•&nbsp; <b>SPACE</b> blast &nbsp;•&nbsp; <b>SHIFT</b> drift, <b>SHIFT+W</b> nitro &nbsp;•&nbsp; <b>H</b> hydraulics &nbsp;•&nbsp; <b>E</b> hop out / get in &nbsp;•&nbsp; <b>Q</b> Crank That</div>
           <div class="poster-fine">UNOFFICIAL FAN-MADE ARCADE TRIBUTE • FREE • RUNS IN YOUR BROWSER</div>
+          <div id="build-stamp">BUILD SWARM-1</div>
         </div>
       </div>
 
@@ -1195,28 +1209,43 @@ addEventListener("keyup", e => { keys[e.code] = false; });
 /* ---------------- game state ---------------- */
 let state = "menu"; // menu | play | over
 let paused = false;
-let W = 0, H = 0, DPR = 1;
+let W = 0, H = 0, DPR = 1, perfDprCap = 2;
 const cv = document.getElementById("game"), ctx = cv.getContext("2d", { alpha: false });
 const mm = document.getElementById("minimap"), mmx = mm.getContext("2d");
 /* dvh support probe: in-app browsers on old engines lie about viewport units,
    so JS drives --app-h from visualViewport when dvh is missing. */
 try { if (!window.CSS || !CSS.supports || !CSS.supports("height: 100dvh")) document.documentElement.classList.add("no-dvh"); } catch (e) {}
-let _rzQueued = false;
-function resize() {
-  const vv = window.visualViewport;
-  const w = Math.round(vv && vv.width ? vv.width : window.innerWidth);
-  const h = Math.round(vv && vv.height ? vv.height : window.innerHeight);
+let _rzQueued = false, _rzDebounce = null, _rzForce = false;
+function applySize(w, h) {
   document.documentElement.style.setProperty("--app-h", h + "px");
-  DPR = Math.min(2, window.devicePixelRatio || 1); // crisp, capped for low-end GPUs
-  if (w === W && h === H && cv.width === Math.floor(w * DPR)) return; // no thrash on chrome show/hide jitter
+  DPR = Math.min(perfDprCap, window.devicePixelRatio || 1);
+  if (w === W && h === H && cv.width === Math.floor(w * DPR)) return;
   W = w; H = h;
   cv.width = Math.floor(W * DPR); cv.height = Math.floor(H * DPR);
 }
-function queueResize() { if (_rzQueued) return; _rzQueued = true; requestAnimationFrame(() => { _rzQueued = false; resize(); }); }
+function resize(force) {
+  const vv = window.visualViewport;
+  const w = Math.round(vv && vv.width ? vv.width : window.innerWidth);
+  const h = Math.round(vv && vv.height ? vv.height : window.innerHeight);
+  /* SWARM-1 fix 4: layout height ALWAYS comes from --app-h (set here from
+     visualViewport). During play, buttons must never move: ignore height
+     changes <80px outright; debounce larger ones 150ms. Width changes and
+     orientation changes apply immediately. */
+  if (state === "play" && !force && !_rzForce && W > 0) {
+    if (w === W && Math.abs(h - H) < 80) return;
+    if (w === W) {
+      clearTimeout(_rzDebounce);
+      _rzDebounce = setTimeout(() => applySize(w, h), 150);
+      return;
+    }
+  }
+  applySize(w, h);
+}
+function queueResize() { if (_rzQueued) return; _rzQueued = true; requestAnimationFrame(() => { _rzQueued = false; resize(false); }); }
 addEventListener("resize", queueResize);
-addEventListener("orientationchange", () => { queueResize(); setTimeout(resize, 120); setTimeout(resize, 350); });
+addEventListener("orientationchange", () => { _rzForce = true; resize(true); setTimeout(() => { resize(true); _rzForce = false; }, 180); setTimeout(() => resize(true), 380); });
 if (window.visualViewport) { window.visualViewport.addEventListener("resize", queueResize); window.visualViewport.addEventListener("scroll", queueResize); }
-resize();
+resize(true);
 
 const cam = { x: WORLD / 2, y: WORLD / 2, shake: 0, shakeX: 0, shakeY: 0 };
 let player, car, enemies, cops, copCars, bullets, ebullets, pickups, parts, floats, traffic, rings, marks;
@@ -1229,6 +1258,9 @@ let nitro = 100, nitroOn = false, blastHoldT = 0, lastBlastTap = -9, nitroBurstT
 let muzzleT = 0, muzzleA = 0, lastAimA = 0, shotsFired = 0, footKillFlash = 0;
 let steerSm = 0, gripRec = 0, wasHandbrake = false, zoomSm = 1, lastRenderT = 0;
 let camLeadX = 0, camLeadY = 0;
+let carLaunchT = 9;
+/* SWARM-1 consensus speeds */
+const NORMAL_TOP_SPEED = 440, NITRO_TOP_SPEED = 570, REVERSE_TOP_SPEED = 190;
 const dampF = (a, b, l, dt) => lerp(a, b, 1 - Math.exp(-l * dt)); // frame-rate independent smoothing
 /* ---------------- persistence (localStorage, try/catch — silently no-ops where blocked) ---------------- */
 const Store = {
@@ -1291,7 +1323,7 @@ function renderPaints() {
     b.style.background = "linear-gradient(180deg," + p.top + "," + p.mid + " 55%," + p.bot + ")";
     b.setAttribute("aria-label", p.name + (paintUnlocked(p) ? "" : " — unlocks at lifetime $" + fmt(p.unlock)));
     if (!paintUnlocked(p)) b.setAttribute("data-lock", "$" + (p.unlock >= 1000 ? Math.round(p.unlock / 1000) + "K" : p.unlock));
-    let chipHandled = false;
+    let chipDownAt = 0;
     const pick = () => {
       if (!paintUnlocked(p)) {
         document.getElementById("paint-name").textContent = p.name + " — UNLOCKS AT LIFETIME $" + fmt(p.unlock);
@@ -1304,8 +1336,10 @@ function renderPaints() {
       try { if (navigator.vibrate) navigator.vibrate(12); } catch (e) {}
       renderPaints();
     };
-    b.addEventListener("pointerdown", e => { e.preventDefault(); chipHandled = true; b.classList.add("pressed"); setTimeout(() => b.classList.remove("pressed"), 130); pick(); });
-    b.addEventListener("click", e => { if (chipHandled) { chipHandled = false; e.preventDefault(); return; } pick(); });
+    b.addEventListener("pointerdown", e => { e.preventDefault(); chipDownAt = performance.now(); b.classList.add("pressed"); setTimeout(() => b.classList.remove("pressed"), 130); pick(); });
+    b.addEventListener("pointerup", () => b.classList.remove("pressed"));
+    b.addEventListener("pointercancel", () => b.classList.remove("pressed"));
+    b.addEventListener("click", e => { if (performance.now() - chipDownAt < 500) { chipDownAt = 0; e.preventDefault(); return; } chipDownAt = 0; pick(); });
     wrapEl.appendChild(b);
   }
   const cur = curPaint();
@@ -1351,7 +1385,7 @@ function resetGame() {
   enemies = []; cops = []; copCars = []; bullets = []; ebullets = []; pickups = []; parts = []; floats = [];
   rings = []; marks = []; traffic = [];
   combo = 0; comboT = 0; hitstop = 0; chain = 0; chainT = 0; driftAcc = 0;
-  steerSm = 0; gripRec = 0; wasHandbrake = false; zoomSm = 1; camLeadX = 0; camLeadY = 0;
+  steerSm = 0; gripRec = 0; wasHandbrake = false; zoomSm = 1; camLeadX = 0; camLeadY = 0; carLaunchT = 9;
   for (let i = 0; i < 9; i++) spawnTraffic(true);
   cash = 0; fame = 0; kills = 0; crankMeter = 55; heat = 0; lastCrime = -99; timeAlive = 0;
   dayT = 0.32; missionIdx = 0; bossRef = null; endless = false; spawnT = 0; copT = 0; slowmo = 0;
@@ -1364,8 +1398,8 @@ function resetGame() {
   enemies.push({ x: car.x + 175, y: car.y - 58, vx: 0, vy: 0, hp: 20, shooter: false, dead: false, atkCd: 0, shotCd: 2, rad: 17, wob: 1, first: true });
   enemies.push({ x: car.x + 390, y: car.y + 100, vx: 0, vy: 0, hp: 34, shooter: false, dead: false, atkCd: 0, shotCd: 2, rad: 17, wob: 3 });
   const homeBand = Math.floor(car.y / BLOCK) * BLOCK;
-  traffic.push({ x: car.x + 580, y: homeBand + ROAD * 0.28, axis: "x", dir: -1, speed: 178, angle: Math.PI, paint: TRAFFIC_PAINTS[1], rad: 25, dead: false, nmT: 0 });
-  traffic.push({ x: car.x - 720, y: homeBand + ROAD * 0.72, axis: "x", dir: 1, speed: 162, angle: 0, paint: TRAFFIC_PAINTS[3], rad: 25, dead: false, nmT: 0 });
+  traffic.push({ x: car.x + 580, y: homeBand + ROAD * 0.28, axis: "x", dir: -1, speed: 132, angle: Math.PI, paint: TRAFFIC_PAINTS[1], rad: 25, dead: false, nmT: 0 });
+  traffic.push({ x: car.x - 720, y: homeBand + ROAD * 0.72, axis: "x", dir: 1, speed: 120, angle: 0, paint: TRAFFIC_PAINTS[3], rad: 25, dead: false, nmT: 0 });
   for (let i = 0; i < 26; i++) scatterPickup();
   addPickup("chain", PLAZA.x - 90, PLAZA.y - 40);
   addPickup("chain", PLAZA.x + 120, PLAZA.y + 70);
@@ -1421,7 +1455,8 @@ function score() { return Math.floor(cash + fame * 10 + kills * 150); }
 
 /* ---------------- combat / actions ---------------- */
 function tryCrank() {
-  if (state !== "play" || paused || crankMeter < 100) return;
+  if (state !== "play" || paused) return false;
+  if (crankMeter < 100) { addFloat(px(), py() - 52, "METER NOT FULL", "#ff5c7a", 16); AudioSys.hit(); return false; }
   crankMeter = 0;
   const x = px(), y = py();
   AudioSys.crank(); shake(16); slowmo = 0.5; hitstop = Math.max(hitstop, 0.07);
@@ -1452,6 +1487,7 @@ function tryCrank() {
   if (hitCount > 0) { fame += hitCount * 15; addFloat(x, y - 60, "CRANKED x" + hitCount, "#ff2e88", 22); crime(25); }
   missionProgress("crank", 1);
   updateHUD();
+  return true;
 }
 /* ---- one-time on-foot hint: shows on first run, retires forever on first spray kill ---- */
 function showFootHint(txt, sticky) {
@@ -1473,7 +1509,7 @@ function forceHideFootHint() {
   if (el) el.classList.remove("show", "bye");
 }
 function toggleCar() {
-  if (state !== "play" || paused) return;
+  if (state !== "play" || paused) return false;
   if (player.inCar) {
     // instant: beside the door this same frame — zero friction, zero travel
     player.inCar = false;
@@ -1487,6 +1523,8 @@ function toggleCar() {
     addFloat(player.x, player.y - 34, "HOPPED OUT!", "#ffd23f", 17);
     try { if (navigator.vibrate) navigator.vibrate(16); } catch (e) {}
     showFootHint(isTouch ? "HOLD BLAST TO SPRAY — AUTO-AIM!" : "HOLD SPACE TO SPRAY — AUTO-AIM!", true);
+    updateCarBtn();
+    return true;
   } else if (dist2(player.x, player.y, car.x, car.y) < 92 * 92) {
     player.inCar = true;
     AudioSys.tone(700, 0.09, "square", 0.14, 420);
@@ -1494,12 +1532,15 @@ function toggleCar() {
     addFloat(car.x, car.y - 40, "BACK IN — GO!", "#7cfc00", 16);
     try { if (navigator.vibrate) navigator.vibrate(12); } catch (e) {}
     hideFootHint(false);
+    updateCarBtn();
+    return true;
   } else {
     // too far: say so instantly instead of silently doing nothing
     addFloat(player.x, player.y - 34, "TOO FAR FROM THE RIDE", "#ff5c7a", 14);
     AudioSys.hit();
+    updateCarBtn();
+    return false;
   }
-  updateCarBtn();
 }
 let _carBtn = null, _carLbl = null, _carIco = null, _carBtnState = "";
 function updateCarBtn() {
@@ -1536,7 +1577,7 @@ function fireBullet() {
   };
   enemies.forEach(consider); cops.forEach(consider); copCars.forEach(consider);
   if (mouseSeen && !isTouch && !onFoot) {
-    aim = Math.atan2((mouseY + cam.y - H / 2) - y, (mouseX + cam.x - W / 2) - x);
+    aim = Math.atan2((cam.y + (mouseY - H / 2) / Math.max(0.5, zoomSm)) - y, (cam.x + (mouseX - W / 2) / Math.max(0.5, zoomSm)) - x);
   } else if (best) {
     // lead the target a touch so a moving hater still eats the spray
     const leadT = Math.min(0.14, Math.hypot(best.x - x, best.y - y) / 1150);
@@ -1652,14 +1693,18 @@ function spawnTraffic(anywhere) {
     if (axis === "x") { x = clamp(px() + Math.cos(a) * d, 60, WORLD - 60); y = band + laneOff; }
     else { y = clamp(py() + Math.sin(a) * d, 60, WORLD - 60); x = band + laneOff; }
   }
-  traffic.push({ x, y, axis, dir, speed: rr(120, 185), angle: axis === "x" ? (dir > 0 ? 0 : Math.PI) : (dir > 0 ? Math.PI / 2 : -Math.PI / 2),
+  traffic.push({ x, y, axis, dir, speed: rr(88, 138), angle: axis === "x" ? (dir > 0 ? 0 : Math.PI) : (dir > 0 ? Math.PI / 2 : -Math.PI / 2),
     paint: TRAFFIC_PAINTS[Math.floor(rnd() * TRAFFIC_PAINTS.length)], rad: 25, dead: false });
 }
 function triggerHydro() {
-  if (state !== "play" || paused || !player.inCar || car.hydroT > 0) return;
+  if (state !== "play" || paused) return false;
+  if (!player.inCar) { addFloat(px(), py() - 52, "IN THE CAR ONLY", "#ff5c7a", 16); AudioSys.hit(); return false; }
+  if (car.hydroT > 0) { addFloat(car.x, car.y - 52, "HYDRO CHARGING", "#b06ee8", 14); return false; }
   car.hydroT = 0.95;
   AudioSys.hydro();
   burst(car.x, car.y + 14, 10, "#b06ee8", 150, 0.4, 4);
+  try { if (navigator.vibrate) navigator.vibrate(14); } catch (e) {}
+  return true;
 }
 
 /* ---------------- damage ---------------- */
@@ -1758,9 +1803,15 @@ function update(dt) {
     if (btnState.fire) { blastHoldT += dt; if (blastHoldT < 0.05 && timeAlive - lastBlastTap < 0.32) nitroBurstT = 0.9; }
     else { if (blastHoldT > 0 && blastHoldT < 0.3) lastBlastTap = timeAlive; blastHoldT = 0; }
     if (nitroBurstT > 0) nitroBurstT -= dt;
-    const inputMag = clamp(Math.hypot(ix, iy), 0, 1);
-    const hasInput = inputMag > 0.09;
+    const rawMag = clamp(Math.hypot(ix, iy), 0, 1);
+    const inputMag = rawMag;
+    const hasInput = inputMag > 0.02;
     const inputAng = hasInput ? Math.atan2(iy, ix) : car.angle;
+    const speedMag0 = Math.hypot(car.vx, car.vy);
+    // launch envelope clock: 9 = not launching; 0..0.45 = inside a launch from rest
+    if (!hasInput || inputMag <= 0.85) carLaunchT = 9;
+    else if (carLaunchT >= 9 && speedMag0 < 40) carLaunchT = 0;
+    else if (carLaunchT < 9) { carLaunchT += dt; if (carLaunchT > 0.45) carLaunchT = 9; }
     // Nitro: SHIFT+W (kept verbatim), double-tap / hold BLAST on touch. Needs any drive input.
     const wantNitro = hasInput && nitro > 1 && ((shiftHeld && (keys.KeyW || keys.ArrowUp)) || nitroBurstT > 0 || (btnState.fire && blastHoldT > 0.35));
     nitroOn = !!wantNitro;
@@ -1772,44 +1823,62 @@ function update(dt) {
     wasHandbrake = handbrake;
     if (gripRec > 0) gripRec -= d;
 
-    const maxSpeed = nitroOn ? 830 : 660;
-    // Desired velocity: direction = input direction, magnitude = push * max.
-    // Gentle push = slow roll, full push = full speed. No input = 0 (coast to stop).
-    const desiredVx = hasInput ? ix * maxSpeed : 0;
-    const desiredVy = hasInput ? iy * maxSpeed : 0;
+    /* SWARM-1 speed model: fraction = mag^1.6 of cap (quarter push ~50px/s),
+       launch capped at 82% for the first 0.45s of a full-stick launch. */
+    const topSpeed = nitroOn ? NITRO_TOP_SPEED : NORMAL_TOP_SPEED;
+    let shapedMag = hasInput ? Math.pow(clamp(inputMag, 0, 1), 1.6) : 0;
+    let effTop = topSpeed;
+    if (hasInput && inputMag > 0.85 && carLaunchT < 0.45) effTop = topSpeed * 0.82;
+    const dirX = hasInput ? Math.cos(inputAng) : 0, dirY = hasInput ? Math.sin(inputAng) : 0;
+    let desiredSpeed = shapedMag * effTop;
+    let angDiffPre = hasInput ? ((inputAng - car.angle + Math.PI * 3) % TAU) - Math.PI : 0;
+    const oppositeCmd = hasInput && Math.abs(angDiffPre) > (120 * Math.PI / 180);
+    const brakeFirst = oppositeCmd && speedMag0 > 140;
+    if (brakeFirst && speedMag0 > 180) desiredSpeed = 0; // brake first, no reverse yet
+    else if (brakeFirst) desiredSpeed = Math.min(desiredSpeed, REVERSE_TOP_SPEED); // reverse only below ~140-180, capped
+    else if (oppositeCmd) desiredSpeed = Math.min(desiredSpeed, REVERSE_TOP_SPEED + Math.max(0, (1 - Math.abs(angDiffPre) / Math.PI)) * (effTop - REVERSE_TOP_SPEED));
+    const desiredVx = hasInput ? dirX * desiredSpeed : 0;
+    const desiredVy = hasInput ? dirY * desiredSpeed : 0;
 
-    /* --- steering: nose turns toward the input direction, fast + damped ---
-       Independent of speed, so the car answers at a crawl and at full
-       speed alike. Turn is exponentially damped (no overshoot, no spin)
-       and rate-capped so a 180 flick is a clean sweep (~0.35s), never a snap. */
+    /* --- steering: speed-shaped max turn rate, lambda 9-10 --- */
     let angDiff = 0;
     if (hasInput) {
-      angDiff = ((inputAng - car.angle + Math.PI * 3) % TAU) - Math.PI;
-      const steerLambda = handbrake ? 13 : 11.5;
+      angDiff = angDiffPre;
+      const steerLambda = handbrake ? 10 : 9.5;
       let turn = angDiff * (1 - Math.exp(-steerLambda * d));
-      const maxTurn = (handbrake ? 10 : 8.2) * d;
+      const maxRate = handbrake ? 7.0 : (speedMag0 < 90 ? 7.0 : nitroOn ? 4.4 : speedMag0 > 320 ? 4.8 : 5.6);
+      const maxTurn = maxRate * d;
       turn = clamp(turn, -maxTurn, maxTurn);
       car.angle += turn;
-      steerSm = turn / Math.max(d, 0.001); // kept for any legacy readers
+      steerSm = turn / Math.max(d, 0.001);
     } else {
       steerSm = dampF(steerSm, 0, 12, d);
     }
 
-    /* --- velocity: chase desired velocity, grip-first ---
-       Braking (desired opposite current travel) gets the strongest pull,
-       so pulling the stick back scrubs speed first, stops, then reverses
-       cleanly along the new direction. Cruising accel is firm but smooth.
-       While drifting the chase loosens — that looseness IS the slide. */
+    /* --- velocity lambdas (SWARM-1): accel 4.0 / 3.2 hi, coast 2.2, brake 8.0, reverse 6.5, grip-rec 9.0 --- */
     let velLambda;
-    if (!hasInput) velLambda = 2.6;                       // gentle, predictable coast-down
-    else if (handbrake) velLambda = 1.7;                  // loose: velocity lags heading = slide
-    else if (gripRec > 0) velLambda = 9;                  // bite the instant drift is released
+    if (!hasInput) velLambda = 2.2;
+    else if (handbrake) velLambda = 1.7;
+    else if (gripRec > 0) velLambda = 9.0;
+    else if (brakeFirst && speedMag0 > 180) velLambda = 8.0;
+    else if (brakeFirst || oppositeCmd) velLambda = 6.5;
     else {
       const dot = car.vx * desiredVx + car.vy * desiredVy;
-      velLambda = dot < -8000 ? 8 : 5.2;                  // hard clean brake / reverse, else drive
+      velLambda = dot < -8000 ? 8.0 : (speedMag0 > 320 ? 3.2 : 4.0);
     }
     car.vx = dampF(car.vx, desiredVx, velLambda, d);
     car.vy = dampF(car.vy, desiredVy, velLambda, d);
+    // hard reverse cap: backward-along-nose travel never exceeds 190
+    {
+      const fx0 = Math.cos(car.angle), fy0 = Math.sin(car.angle);
+      const fwd = car.vx * fx0 + car.vy * fy0;
+      if (fwd < -REVERSE_TOP_SPEED) {
+        const latX0 = -fy0, latY0 = fx0;
+        const lat = car.vx * latX0 + car.vy * latY0;
+        car.vx = fx0 * -REVERSE_TOP_SPEED + latX0 * lat;
+        car.vy = fy0 * -REVERSE_TOP_SPEED + latY0 * lat;
+      }
+    }
 
     /* --- structural grip: kill lateral velocity unless drifting ---
        Only applied when the nose is already roughly on the input (small
@@ -1876,7 +1945,7 @@ function update(dt) {
         if (marks.length > 240) marks.splice(0, marks.length - 240);
       }
     } else if (driftAcc > 0) driftAcc = Math.max(0, driftAcc - d * 2);
-    if (hasInput && Math.hypot(car.vx, car.vy) > 235) {
+    if (hasInput && Math.hypot(car.vx, car.vy) > 175) {
       car.exhaustT -= d;
       if (car.exhaustT <= 0) {
         car.exhaustT = 0.045;
@@ -2026,7 +2095,7 @@ function update(dt) {
   for (const c of cops) {
     if (c.dead) continue;
     const tx = px(), ty = py(), dd = Math.hypot(tx - c.x, ty - c.y) || 1;
-    if (dd > (player.inCar ? 56 : 30)) { c.vx = lerp(c.vx, (tx - c.x) / dd * 232, d * 3.6); c.vy = lerp(c.vy, (ty - c.y) / dd * 232, d * 3.6); }
+    if (dd > (player.inCar ? 56 : 30)) { c.vx = lerp(c.vx, (tx - c.x) / dd * 198, d * 3.6); c.vy = lerp(c.vy, (ty - c.y) / dd * 198, d * 3.6); }
     c.x += c.vx * d; c.y += c.vy * d;
     collideBuildings(c, c.rad);
     c.atkCd -= dt;
@@ -2039,7 +2108,7 @@ function update(dt) {
     const tx = px(), ty = py(), dd = Math.hypot(tx - c.x, ty - c.y) || 1;
     const ta = Math.atan2(ty - c.y, tx - c.x);
     c.angle = angLerp(c.angle, ta, Math.min(1, d * 2.4));
-    const spd = dd > 300 ? 392 : 320;
+    const spd = dd > 300 ? 262 : 214;
     c.vx = lerp(c.vx, Math.cos(c.angle) * spd, d * 1.8); c.vy = lerp(c.vy, Math.sin(c.angle) * spd, d * 1.8);
     const bx0 = c.x, by0 = c.y;
     c.x += c.vx * d; c.y += c.vy * d;
@@ -2047,7 +2116,7 @@ function update(dt) {
     if (bx0 !== c.x || by0 !== c.y) { c.vx *= -0.3; c.vy *= -0.3; }
     if (dd < 52) { hurtPlayer(11); shake(6); c.vx *= -0.35; c.vy *= -0.35; }
     c.nmT = Math.max(0, (c.nmT || 0) - d);
-    if (player.inCar && dd >= 54 && dd < 122 && Math.abs(car.speed) > 200 && c.nmT <= 0) {
+    if (player.inCar && dd >= 54 && dd < 122 && Math.abs(car.speed) > 150 && c.nmT <= 0) {
       c.nmT = 1.6;
       const nb = 30 * chainMult(); cash += nb; fame += 4; nitro = Math.min(100, nitro + 14);
       addFloat(c.x, c.y - 36, "CLOSE! +$" + nb, "#9fd8ff", 15);
@@ -2064,7 +2133,7 @@ function update(dt) {
     if (t.y < -70) t.y = WORLD + 60; if (t.y > WORLD + 70) t.y = -60;
     const dd = dist2(t.x, t.y, px(), py());
     if (dd > 1750 * 1750) { t.dead = true; continue; }
-    if (player.inCar && Math.abs(car.speed) > 110 && dd < 54 * 54) {
+    if (player.inCar && Math.abs(car.speed) > 85 && dd < 54 * 54) {
       t.dead = true;
       cash += 50; crime(20); shake(8);
       // scrub via velocity (authoritative in the point-and-go model) — glance, no spin
@@ -2078,7 +2147,7 @@ function update(dt) {
       player.x = t.x + Math.cos(a) * 42; player.y = t.y + Math.sin(a) * 42;
     }
     t.nmT = Math.max(0, (t.nmT || 0) - d);
-    if (player.inCar && Math.abs(car.speed) > 170 && dd >= 54 * 54 && dd < 115 * 115 && t.nmT <= 0) {
+    if (player.inCar && Math.abs(car.speed) > 125 && dd >= 54 * 54 && dd < 115 * 115 && t.nmT <= 0) {
       t.nmT = 1.6;
       const nb = 25 * chainMult(); cash += nb; fame += 3; nitro = Math.min(100, nitro + 12);
       addFloat(t.x, t.y - 30, "NEAR MISS +$" + nb, "#22d3ee", 15);
@@ -2106,17 +2175,15 @@ function update(dt) {
   for (const f of floats) { f.life -= dt * 0.75; f.y += f.vy * dt; }
   floats = floats.filter(f => f.life > 0);
 
-  /* camera: rock-steady follow. The lead itself is damped on its own
-     channel first (so a steering flick can't jerk the frame), capped
-     small, and the follow is firm exponential damping — no jitter,
-     no snap, no shake from steering at any frame rate. */
-  const rawLeadX = (player.inCar ? car.vx : player.vx) * 0.07;
-  const rawLeadY = (player.inCar ? car.vy : player.vy) * 0.07;
-  const leadLen = Math.hypot(rawLeadX, rawLeadY), maxLead = 52;
-  const clLeadX = leadLen > maxLead ? rawLeadX / leadLen * maxLead : rawLeadX;
-  const clLeadY = leadLen > maxLead ? rawLeadY / leadLen * maxLead : rawLeadY;
-  camLeadX = dampF(camLeadX, clLeadX, 3.2, dt);
-  camLeadY = dampF(camLeadY, clLeadY, 3.2, dt);
+  /* camera (SWARM-1): velocity lookahead 90 cruise / 120 nitro, lambda 3.0.
+     Perceived speed comes from widening + lookahead, not raw px/s. */
+  const velX = player.inCar ? car.vx : player.vx, velY = player.inCar ? car.vy : player.vy;
+  const velMag = Math.hypot(velX, velY);
+  const leadDist = player.inCar ? clamp(velMag / NORMAL_TOP_SPEED, 0, 1) * (nitroOn ? 120 : 90) : clamp(velMag / 398, 0, 1) * 36;
+  const clLeadX = velMag > 1 ? velX / velMag * leadDist : 0;
+  const clLeadY = velMag > 1 ? velY / velMag * leadDist : 0;
+  camLeadX = dampF(camLeadX, clLeadX, 3.0, dt);
+  camLeadY = dampF(camLeadY, clLeadY, 3.0, dt);
   cam.x = dampF(cam.x, px() + camLeadX, 6.2, dt);
   cam.y = dampF(cam.y, py() + camLeadY, 6.2, dt);
   cam.x = clamp(cam.x, W / 2 - 240, WORLD - W / 2 + 240); cam.y = clamp(cam.y, H / 2 - 240, WORLD - H / 2 + 240);
@@ -2159,8 +2226,8 @@ function updateHUD(force) {
   const mph = player.inCar ? Math.round(Math.abs(car.speed) * 0.24) : Math.round(Math.hypot(player.vx, player.vy) * 0.24);
   if (mph !== lastMphShown || force) {
     elSpeedoNum.textContent = mph;
-    elSpeedo.classList.toggle("fast", mph > 95);
-    elSpeedoGear.textContent = !player.inCar ? "ON FOOT • STUNTIN'" : car.hydroT > 0 ? "HYDRAULICS • BOUNCIN'" : mph > 95 ? "LOWRIDER • FLYIN'" : mph > 8 ? "LOWRIDER • CRUISIN'" : "LOWRIDER • PIMPIN'";
+    elSpeedo.classList.toggle("fast", mph > 70);
+    elSpeedoGear.textContent = !player.inCar ? "ON FOOT • STUNTIN'" : car.hydroT > 0 ? "HYDRAULICS • BOUNCIN'" : mph > 70 ? "LOWRIDER • FLYIN'" : mph > 8 ? "LOWRIDER • CRUISIN'" : "LOWRIDER • PIMPIN'";
     lastMphShown = mph;
   }
   comboRowEl.classList.toggle("on", chain >= 3);
@@ -2220,16 +2287,21 @@ function render(now) {
   const dark = darkness();
   // ground
   ctx.fillStyle = "#191a26"; ctx.fillRect(0, 0, W, H);
-  /* FOV kick: the world breathes in as speed climbs, harder on nitro —
-     smoothed over ~200ms so it swells and settles, never steps */
-  const spdN = (player && player.inCar && car) ? clamp(Math.abs(car.speed) / 830, 0, 1) : 0;
+  /* SWARM-1 camera widening: visible world width 390 rest -> ~465 cruise
+     -> ~520 nitro (reference width = min viewport side). Zoom lambda 2.0.
+     HUD is DOM, so it stays fixed-size while the world widens. */
+  const carSpeedMag = (player && player.inCar && car) ? Math.hypot(car.vx, car.vy) : 0;
+  const spdN = clamp(carSpeedMag / NORMAL_TOP_SPEED, 0, 1);
   const rdt = lastRenderT ? Math.min(0.05, (now - lastRenderT) / 1000) : 0.016; lastRenderT = now;
-  zoomSm = dampF(zoomSm, 1 + spdN * spdN * 0.085 + (nitroOn ? 0.035 : 0), 4.2, rdt);
+  const targetWorldW = nitroOn ? 520 : 390 + (465 - 390) * spdN;
+  const desiredZoom = 390 / targetWorldW; // 1.0 rest, ~0.84 cruise, 0.75 nitro
+  zoomSm = dampF(zoomSm, desiredZoom, 2.0, rdt);
   const zoom = zoomSm;
   if (Math.abs(zoom - 1) > 0.0005) { ctx.translate(W / 2, H / 2); ctx.scale(zoom, zoom); ctx.translate(-W / 2, -H / 2); }
   const ox = -cam.x + W / 2 + cam.shakeX, oy = -cam.y + H / 2 + cam.shakeY;
   ctx.save(); ctx.translate(ox, oy);
-  const vx0 = cam.x - W / 2 - 60, vy0 = cam.y - H / 2 - 60, vx1 = cam.x + W / 2 + 60, vy1 = cam.y + H / 2 + 60;
+  const vwHalf = (W / 2) / Math.max(0.5, zoom), vhHalf = (H / 2) / Math.max(0.5, zoom);
+  const vx0 = cam.x - vwHalf - 60, vy0 = cam.y - vhHalf - 60, vx1 = cam.x + vwHalf + 60, vy1 = cam.y + vhHalf + 60;
 
   // plaza
   ctx.fillStyle = "#123524";
@@ -2621,9 +2693,11 @@ function drawPerson(x, y, angle, kind, now, e) {
 function startGame() {
   AudioSys.init(); AudioSys.resume(); AudioSys.startBeat();
   nitro = 100; nitroOn = false; nitroBurstT = 0; blastHoldT = 0;
+  perfDprCap = 2; perfLowT = 0; // perf guard restores full render scale on restart
   resetGame();
   state = "play"; paused = false;
   document.body.classList.add("playing");
+  document.body.classList.remove("paused");
   document.getElementById("poster").classList.add("hide");
   document.getElementById("over").classList.remove("show");
   document.getElementById("hud").classList.add("on");
@@ -2641,7 +2715,7 @@ function startGame() {
 function gameOver() {
   state = "over";
   forceHideFootHint();
-  document.body.classList.remove("playing");
+  document.body.classList.remove("playing", "paused");
   document.getElementById("hud").classList.remove("on");
   document.getElementById("btn-pause").textContent = "II";
   AudioSys.bossMode = false;
@@ -2665,9 +2739,10 @@ function gameOver() {
   setTimeout(() => document.getElementById("over").classList.add("show"), 650);
 }
 function togglePause() {
-  if (state !== "play") return;
+  if (state !== "play") return false;
   paused = !paused;
   document.getElementById("pause-veil").classList.toggle("show", paused);
+  document.body.classList.toggle("paused", paused);
   document.getElementById("btn-pause").textContent = paused ? "▶" : "II";
   if (paused) {
     AudioSys.siren(false);
@@ -2675,61 +2750,77 @@ function togglePause() {
     document.getElementById("pz-fame").textContent = fmt(fame);
     document.getElementById("pz-mission").textContent = endless ? "FREE ROAM" : (missionIdx + 1) + " / " + MISSIONS.length;
   }
+  return true;
 }
 
-/* ---------------- controls wiring ---------------- */
-const isTouch = ("ontouchstart" in window) || navigator.maxTouchPoints > 0;
-if (isTouch) {
+/* ---------------- controls wiring (SWARM-1) ---------------- */
+let isTouch = ("ontouchstart" in window) || navigator.maxTouchPoints > 0;
+function enableTouchUI() {
+  if (document.body.classList.contains("touch")) return;
+  isTouch = true;
   document.body.classList.add("touch");
-  document.getElementById("poster-controls").innerHTML = "You spawn in the lowrider, already rolling. Grab the cash, blast the haters, lose the cops.<br /><b>Left stick</b> drive &nbsp;•&nbsp; <b>BLAST</b> shoot — hold it for <b>NITRO</b> &nbsp;•&nbsp; <b>HYDRO</b> bounce &nbsp;•&nbsp; <b>HOP OUT</b> / <b>GET IN</b> &nbsp;•&nbsp; <b>CRANK THAT</b> when the meter glows";
+  const pc = document.getElementById("poster-controls");
+  if (pc) pc.innerHTML = "You spawn in the lowrider, already rolling. Grab the cash, blast the haters, lose the cops.<br /><b>Left stick</b> drive &nbsp;•&nbsp; <b>BLAST</b> shoot — hold it for <b>NITRO</b> &nbsp;•&nbsp; <b>HYDRO</b> bounce &nbsp;•&nbsp; <b>HOP OUT</b> / <b>GET IN</b> &nbsp;•&nbsp; <b>CRANK THAT</b> when the meter glows";
 }
-/* Instant tap binding: fires on pointerdown (zero click delay, zero 300ms
-   lag in in-app browsers), swallows the synthetic click that follows so
-   nothing double-fires, and still honors keyboard Enter/Space clicks. */
+if (isTouch) enableTouchUI();
+/* Fix 8: first real touch anywhere reveals the touch cluster, not just the load-time sniff. */
+addEventListener("pointerdown", e => { if (e.pointerType === "touch") enableTouchUI(); }, true);
+/* Fix 7 (part): swallow the first pointerdown within 300ms after returning from background. */
+let _returnAt = 0, _returnArmed = false;
+function swallowReturnTap() {
+  if (!_returnArmed) return false;
+  _returnArmed = false;
+  return (performance.now() - _returnAt) < 300;
+}
+function buzzOk(res) { if (res !== false) { try { if (navigator.vibrate) navigator.vibrate(10); } catch (err) {} } }
+/* Fix 1 + 6: per-element TIME-BOXED suppression. Fire on pointerdown; a click
+   is suppressed ONLY if it lands <500ms after that element's pointerdown.
+   No unbounded flag can ever stay armed and eat a later real tap. Press
+   animation always shows; the success buzz fires only when fn executes. */
 function bindTap(el, fn) {
   if (!el) return;
-  let handled = false; // pointerdown already fired: swallow exactly its one trailing click, however slow
+  let lastDown = 0;
   el.addEventListener("pointerdown", e => {
+    if (swallowReturnTap()) { e.preventDefault(); return; }
     e.preventDefault();
-    handled = true;
+    lastDown = performance.now();
     el.classList.add("pressed");
     setTimeout(() => el.classList.remove("pressed"), 130);
-    try { if (navigator.vibrate) navigator.vibrate(10); } catch (err) {}
-    fn(e);
+    buzzOk(fn(e));
   });
+  const reset = () => el.classList.remove("pressed");
+  el.addEventListener("pointerup", reset); el.addEventListener("pointercancel", reset);
   el.addEventListener("click", e => {
-    if (handled) { handled = false; e.preventDefault(); return; } // synthetic echo of the pointerdown
+    if (performance.now() - lastDown < 500) { lastDown = 0; e.preventDefault(); return; }
+    lastDown = 0;
     el.classList.add("pressed");
     setTimeout(() => el.classList.remove("pressed"), 130);
-    fn(e);
+    buzzOk(fn(e));
   });
 }
-/* instant action binding for the touch cluster: pointerdown fires, the
-   trailing synthetic click is swallowed, keyboard clicks still work, and
-   .held gives the press a visible body the whole time the thumb is down. */
 function bindAction(el, fn) {
   if (!el) return;
-  let handled = false;
+  let lastDown = 0;
   el.addEventListener("pointerdown", e => {
+    if (swallowReturnTap()) { e.preventDefault(); return; }
     e.preventDefault();
-    handled = true;
+    lastDown = performance.now();
     el.classList.add("held");
-    try { el.setPointerCapture(e.pointerId); } catch (err) {}
-    try { if (navigator.vibrate) navigator.vibrate(10); } catch (err) {}
-    fn(e);
+    buzzOk(fn(e));
   });
   const off = () => el.classList.remove("held");
-  el.addEventListener("pointerup", off); el.addEventListener("pointercancel", off); el.addEventListener("lostpointercapture", off);
+  el.addEventListener("pointerup", off); el.addEventListener("pointercancel", off);
   el.addEventListener("click", e => {
-    if (handled) { handled = false; e.preventDefault(); return; }
-    fn(e);
+    if (performance.now() - lastDown < 500) { lastDown = 0; e.preventDefault(); return; }
+    lastDown = 0;
+    buzzOk(fn(e));
   });
 }
-bindTap(document.getElementById("btn-play"), startGame);
-bindTap(document.getElementById("btn-again"), startGame);
+bindTap(document.getElementById("btn-play"), () => { startGame(); return true; });
+bindTap(document.getElementById("btn-again"), () => { startGame(); return true; });
 bindTap(document.getElementById("btn-pause"), togglePause);
 bindTap(document.getElementById("btn-resume"), togglePause);
-document.getElementById("pause-veil").addEventListener("click", e => { if (e.target === e.currentTarget) togglePause(); });
+/* Fix 7: NO backdrop-click-to-resume — only the veil's KEEP GOING button resumes. */
 const btnSound = document.getElementById("btn-sound");
 bindTap(btnSound, () => {
   AudioSys.init(); AudioSys.muted = !AudioSys.muted;
@@ -2741,23 +2832,19 @@ cv.addEventListener("pointermove", e => { mouseX = e.clientX; mouseY = e.clientY
 cv.addEventListener("pointerdown", e => { if (e.pointerType === "mouse") mouseDown = true; });
 addEventListener("pointerup", e => { if (e.pointerType === "mouse") mouseDown = false; });
 cv.addEventListener("contextmenu", e => e.preventDefault());
-/* ---- global gesture shields: the page never scrolls, zooms or refreshes mid-run ---- */
-document.addEventListener("touchmove", e => { if (state === "play") e.preventDefault(); }, { passive: false });
+/* ---- gesture shields (SWARM-1 fix 3): touchmove preventer is scoped to
+   #wrap only, and the global touchend double-tap shield is DELETED — it
+   fired between the player's two thumbs and poisoned the event chain. ---- */
+document.getElementById("wrap").addEventListener("touchmove", e => { if (state === "play") e.preventDefault(); }, { passive: false });
 document.addEventListener("gesturestart", e => e.preventDefault());
 document.addEventListener("gesturechange", e => e.preventDefault());
-let _lastTapEnd = 0;
-document.addEventListener("touchend", e => {
-  const now = performance.now();
-  if (now - _lastTapEnd < 320 && state === "play") e.preventDefault(); // double-tap zoom, killed
-  _lastTapEnd = now;
-}, { passive: false });
 document.addEventListener("dblclick", e => { if (state === "play") e.preventDefault(); });
 /* any first touch anywhere re-arms audio (in-app browsers unlock late) */
 addEventListener("pointerdown", () => { if (AudioSys.ctx) AudioSys.resume(); }, true);
 /* backgrounding mid-run (switching apps from X) freezes the run cleanly */
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && state === "play" && !paused) togglePause();
-  if (!document.hidden) queueResize();
+  if (!document.hidden) { _returnAt = performance.now(); _returnArmed = true; queueResize(); }
 });
 addEventListener("pagehide", () => { if (state === "play" && !paused) togglePause(); });
 
@@ -2769,10 +2856,10 @@ function stickMove(e) {
   let dx = (e.clientX - cx) / (r.width * 0.42), dy = (e.clientY - cy) / (r.height * 0.42); // generous sweet spot: full tilt before the rim
   const l = Math.hypot(dx, dy);
   if (l > 1) { dx /= l; dy /= l; }
-  // hairline deadzone kills thumb tremor; past it the response is pure 1:1 analog
+  // SWARM-1 deadzone 0.08 kills thumb tremor; past it the response is pure analog
   const mag = Math.hypot(dx, dy);
-  if (mag < 0.05) { dx = 0; dy = 0; }
-  else { const s = (mag - 0.05) / (0.95 * mag); dx *= s; dy *= s; }
+  if (mag < 0.08) { dx = 0; dy = 0; }
+  else { const s = (mag - 0.08) / (0.92 * mag); dx *= s; dy *= s; }
   joy.dx = dx; joy.dy = dy;
   const travel = r.width * 0.3;
   nub.style.transform = "translate(" + dx * travel + "px," + dy * travel + "px)";
@@ -2781,14 +2868,39 @@ stick.addEventListener("pointerdown", e => { e.preventDefault(); joy.active = tr
 stick.addEventListener("pointermove", e => { if (joy.active && e.pointerId === joy.id) stickMove(e); });
 const stickEnd = e => { if (e.pointerId === joy.id) { joy.active = false; joy.dx = 0; joy.dy = 0; nub.style.transform = ""; stick.classList.remove("live"); } };
 stick.addEventListener("pointerup", stickEnd); stick.addEventListener("pointercancel", stickEnd);
+/* Fix 2: holds live in activePointers keyed by pointerId. NO pointer capture,
+   NO pointerleave off-path — sliding the thumb never stops firing. A hold
+   ends ONLY on a window-level pointerup/pointercancel with its pointerId. */
+const activePointers = new Map();
+addEventListener("pointerup", e => {
+  const h = activePointers.get(e.pointerId);
+  if (!h) return;
+  activePointers.delete(e.pointerId);
+  let stillHeld = false;
+  activePointers.forEach(v => { if (v.prop === h.prop) stillHeld = true; });
+  if (!stillHeld) { btnState[h.prop] = false; h.el.classList.remove("held"); }
+});
+addEventListener("pointercancel", e => {
+  const h = activePointers.get(e.pointerId);
+  if (!h) return;
+  activePointers.delete(e.pointerId);
+  let stillHeld = false;
+  activePointers.forEach(v => { if (v.prop === h.prop) stillHeld = true; });
+  if (!stillHeld) { btnState[h.prop] = false; h.el.classList.remove("held"); }
+});
 function bindHold(id, prop) {
   const b = document.getElementById(id);
-  b.addEventListener("pointerdown", e => { e.preventDefault(); btnState[prop] = true; b.classList.add("held"); try { b.setPointerCapture(e.pointerId); } catch (err) {} });
-  const off = () => { btnState[prop] = false; b.classList.remove("held"); };
-  b.addEventListener("pointerup", off); b.addEventListener("pointercancel", off); b.addEventListener("lostpointercapture", off); b.addEventListener("pointerleave", off);
+  if (!b) return;
+  b.addEventListener("pointerdown", e => {
+    if (swallowReturnTap()) { e.preventDefault(); return; }
+    e.preventDefault();
+    activePointers.set(e.pointerId, { el: b, prop });
+    btnState[prop] = true; b.classList.add("held");
+  });
+  b.addEventListener("click", e => e.preventDefault());
 }
 bindHold("btn-fire", "fire");
-bindAction(document.getElementById("btn-crank"), () => { btnState.crank = true; });
+bindAction(document.getElementById("btn-crank"), () => tryCrank());
 bindAction(document.getElementById("btn-car"), toggleCar);
 bindAction(document.getElementById("btn-hydro"), triggerHydro);
 
@@ -2814,16 +2926,27 @@ buildWorld();
 resetGame(); // attract-mode world behind the poster
 state = "menu";
 renderDailyUI();
-let lastT = performance.now(), mmT = 0;
+let lastT = performance.now(), mmT = 0, perfLowT = 0, perfGoodT = 0;
 function loop(now) {
   requestAnimationFrame(loop);
-  let dt = (now - lastT) / 1000; lastT = now;
-  dt = Math.min(dt, 0.05);
+  let rawDt = (now - lastT) / 1000; lastT = now;
+  /* Adaptive perf guard: sustained FPS < 50 for 2s+ steps render scale down
+     (DPR cap 2 -> 1.5 -> 1.25) until stable; full scale restores on restart. */
+  if (rawDt > 0 && rawDt < 0.25) {
+    const fps = 1 / rawDt;
+    if (fps < 50) { perfLowT += rawDt; perfGoodT = 0; } else { perfGoodT += rawDt; if (perfGoodT > 0.5) perfLowT = 0; }
+    if (perfLowT >= 2 && perfDprCap > 1.25) {
+      perfDprCap = perfDprCap > 1.5 ? 1.5 : 1.25;
+      perfLowT = 0;
+      const keepW = W, keepH = H; W = 0; H = 0; applySize(keepW || window.innerWidth, keepH || window.innerHeight);
+    }
+  }
+  let dt = Math.min(rawDt, 0.05);
   if (state === "play" && !paused) {
     if (hitstop > 0) { hitstop -= dt; update(dt * 0.1); }
     else update(dt);
   }
-  AudioSys.engineUpdate(player && player.inCar && car ? clamp(Math.abs(car.speed) / 700, 0, 1) * (nitroOn ? 1.25 : 1) : 0, state === "play" && !paused && player && player.inCar);
+  AudioSys.engineUpdate(player && player.inCar && car ? clamp(Math.hypot(car.vx, car.vy) / NITRO_TOP_SPEED, 0, 1) * (nitroOn ? 1.25 : 1) : 0, state === "play" && !paused && player && player.inCar);
   if (state === "menu") {
     // slow cinematic pan across the city behind the poster
     cam.x = WORLD / 2 + Math.sin(now * 0.00007) * 620;
