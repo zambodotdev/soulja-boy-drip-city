@@ -792,6 +792,117 @@
         #over.show, #over.show .stats, #over.show #btn-again, #over.show #ov-grade, #pause-veil.show, #pause-veil.show .p { animation: none !important; }
       }
     </style>
+    <style id="swarm-3-visibility">
+      /* ============================================================
+         SWARM-3 VISIBILITY — the HUD goes on a diet so the road wins.
+         Slim vitals stack, one-row top bar, 84px minimap, round 40px
+         system buttons, mission banner collapses to a chip after
+         2.5s. Touch controls keep their size and position exactly —
+         only idle opacity drops. Desktop keeps the rich panels;
+         only the mission collapse applies there.
+         ============================================================ */
+      /* ---------- mission chip (every viewport) ---------- */
+      #mission { transition: padding .3s ease, border-radius .3s ease; }
+      #mission-chip { display: none; }
+      #mission.chip {
+        width: auto; max-width: 92vw; padding: 6px 15px 7px; border-radius: 999px;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      #mission.chip .tag, #mission.chip .txt, #mission.chip .sub { display: none; }
+      #mission.chip #mission-chip {
+        display: block; font-size: 11px; font-weight: 900; letter-spacing: .13em; color: #fff;
+        text-shadow: 0 1px 3px rgba(0, 0, 0, .8);
+      }
+      #mission.chip #mission-chip b { color: var(--gold); }
+
+      /* ---------- slim HUD shared by touch + narrow screens ---------- */
+      body.touch .hud-top-left,
+      body.touch .hud-bottom-left { background: rgba(5, 4, 14, .45); }
+      body.touch .hud-top-left {
+        flex-direction: row; align-items: center; gap: 9px;
+        min-width: 0; padding: 6px 10px; border-radius: 12px;
+      }
+      body.touch .hud-top-left .stat { width: auto; justify-content: flex-start; gap: 5px; padding: 0; }
+      body.touch .hud-top-left .stat .lbl { font-size: 8.5px; letter-spacing: .12em; }
+      body.touch .hud-top-left .stat .val { font-size: 16px; }
+      body.touch #wanted {
+        border-top: none; margin: 0; padding: 0; min-height: 0; gap: 1px; justify-content: flex-start;
+      }
+      body.touch #wanted span { font-size: 12px; }
+      body.touch #minimap { width: 84px; height: 84px; opacity: .85; border-radius: 12px; }
+      body.touch #sys-btns { top: calc(102px + var(--sat)); right: calc(12px + var(--sar)); gap: 6px; }
+      body.touch #sys-btns button {
+        width: 40px; min-width: 40px; height: 40px; min-height: 40px; border-radius: 50%;
+        padding: 0; display: flex; align-items: center; justify-content: center;
+      }
+      body.touch #btn-pause { font-size: 11px; letter-spacing: .08em; }
+      body.touch #btn-sound { font-size: 0; }
+      body.touch #btn-sound::before { content: "♪"; font-size: 17px; line-height: 1; }
+      body.touch #btn-sound.muted { opacity: .55; }
+      body.touch #btn-sound.muted::before { text-decoration: line-through; }
+
+      /* vitals: slim stack of hairline bars, hard left, never center */
+      body.touch .hud-bottom-left {
+        width: min(150px, 40vw); padding: 7px 9px 6px; gap: 5px; border-radius: 12px;
+      }
+      body.touch .bar-wrap .bar-lbl { font-size: 8px; letter-spacing: .1em; margin-bottom: 3px; }
+      body.touch .bar-wrap .bar-lbl span:last-child { font-size: 10px; }
+      body.touch .bar { height: 6px; border-radius: 3px; }
+      body.touch #combo-row, body.touch #daily-row { padding-top: 5px; gap: 6px; }
+      body.touch #combo-mult { font-size: 15px; }
+      body.touch #combo-lbl, body.touch #daily-lbl { font-size: 8px; letter-spacing: .1em; }
+      body.touch #daily-num { font-size: 10px; }
+      body.touch .combo-track, body.touch .daily-track { height: 5px; }
+
+      /* touch controls: same size/place, quieter at rest, full on touch */
+      body.touch #stick { opacity: .8; }
+      body.touch #stick.live { opacity: 1; }
+      body.touch .tbtn { opacity: .86; }
+      body.touch .tbtn:active, body.touch .tbtn.held, body.touch .tbtn.pressed,
+      body.touch #btn-crank.ready { opacity: 1; }
+
+      /* narrow non-touch screens get the same diet */
+      @media (max-width: 560px) {
+        .hud-top-left {
+          flex-direction: row; align-items: center; gap: 9px;
+          min-width: 0; padding: 6px 10px; border-radius: 12px; background: rgba(5, 4, 14, .45);
+        }
+        .hud-top-left .stat { width: auto; justify-content: flex-start; gap: 5px; padding: 0; }
+        .hud-top-left .stat .lbl { font-size: 8.5px; letter-spacing: .12em; }
+        .hud-top-left .stat .val { font-size: 16px; }
+        #wanted { border-top: none; margin: 0; padding: 0; min-height: 0; gap: 1px; justify-content: flex-start; }
+        #wanted span { font-size: 12px; }
+        #minimap { width: 84px; height: 84px; opacity: .85; }
+        #sys-btns { top: calc(102px + var(--sat)); right: calc(12px + var(--sar)); gap: 6px; }
+        #sys-btns button {
+          width: 40px; min-width: 40px; height: 40px; min-height: 40px; border-radius: 50%;
+          padding: 0; display: flex; align-items: center; justify-content: center;
+        }
+        #btn-pause { font-size: 11px; letter-spacing: .08em; }
+        #btn-sound { font-size: 0; }
+        #btn-sound::before { content: "♪"; font-size: 17px; line-height: 1; }
+        #btn-sound.muted { opacity: .55; }
+        #btn-sound.muted::before { text-decoration: line-through; }
+        .hud-bottom-left { width: min(150px, 40vw); padding: 7px 9px 6px; gap: 5px; border-radius: 12px; background: rgba(5, 4, 14, .45); }
+        .bar-wrap .bar-lbl { font-size: 8px; letter-spacing: .1em; margin-bottom: 3px; }
+        .bar-wrap .bar-lbl span:last-child { font-size: 10px; }
+        .bar { height: 6px; border-radius: 3px; }
+        #combo-row, #daily-row { padding-top: 5px; gap: 6px; }
+        #combo-mult { font-size: 15px; }
+        #combo-lbl, #daily-lbl { font-size: 8px; letter-spacing: .1em; }
+        #daily-num { font-size: 10px; }
+        .combo-track, .daily-track { height: 5px; }
+      }
+      @media (max-width: 360px) {
+        body.touch #sys-btns, #sys-btns { top: calc(102px + var(--sat)); }
+        .hud-top-left { gap: 7px; padding: 5px 8px; }
+        .hud-top-left .stat .val { font-size: 14px; }
+        #wanted span { font-size: 10.5px; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #mission { transition: none !important; }
+      }
+    </style>
   </head>
   <body>
     <div id="wrap">
@@ -811,6 +922,7 @@
           <span class="tag" id="mission-tag">MISSION 1</span>
           <div class="txt" id="mission-txt">GRAB THE BAG</div>
           <div class="sub" id="mission-sub">Collect 6 cash stacks</div>
+          <div id="mission-chip"></div>
         </div>
         <div class="hud-bottom-left">
           <div class="bar-wrap"><div class="bar-lbl"><span>HEALTH</span><span id="hp-num">100</span></div><div class="bar"><div id="hp-fill"></div></div></div>
@@ -858,7 +970,7 @@
           <button id="btn-play" type="button">▶ TAP TO PLAY</button>
           <div class="poster-controls" id="poster-controls">You spawn in the lowrider, already rolling. Grab the cash, blast the haters, lose the cops.<br /><b>WASD / arrows</b> move &nbsp;•&nbsp; <b>SPACE</b> blast &nbsp;•&nbsp; <b>SHIFT</b> drift, <b>SHIFT+W</b> nitro &nbsp;•&nbsp; <b>H</b> hydraulics &nbsp;•&nbsp; <b>E</b> hop out / get in &nbsp;•&nbsp; <b>Q</b> Crank That</div>
           <div class="poster-fine">UNOFFICIAL FAN-MADE ARCADE TRIBUTE • FREE • RUNS IN YOUR BROWSER</div>
-          <div id="build-stamp">BUILD SWARM-2</div>
+          <div id="build-stamp">BUILD SWARM-3</div>
         </div>
       </div>
 
@@ -1419,6 +1531,7 @@ function resetGame() {
   AudioSys.bossMode = false;
   document.getElementById("boss-bar").style.display = "none";
   document.getElementById("boss-bar").classList.remove("low");
+  lastMissionKey = ""; clearTimeout(missionChipTimer); // SWARM-3: fresh run always gets the full mission card first
   updateMissionUI(); updateHUD(true);
 }
 function scatterPickup() {
@@ -1618,19 +1731,43 @@ function fireBullet() {
 
 /* ---------------- missions ---------------- */
 function curMission() { return endless ? null : MISSIONS[missionIdx]; }
+/* SWARM-3: the full mission card shows only on mission change; 2.5s later
+   it collapses to a one-line chip so the road stays visible. Progress
+   updates refresh both texts without re-expanding the card. */
+let missionChipTimer = 0, lastMissionKey = "";
+function missionProgressText(m) {
+  if (!m) return "";
+  if (m.type === "cash" || m.type === "kills") return missionData.count + "/" + m.need;
+  if (m.type === "survive") return missionData.armed ? Math.max(0, Math.ceil(m.need - missionData.timer)) + "s" : "HIT 3★";
+  if (m.type === "boss") return "BIG HATER";
+  return "";
+}
 function updateMissionUI() {
   const m = curMission();
   const wrap = document.getElementById("mission");
-  wrap.classList.remove("pop"); void wrap.offsetWidth; wrap.classList.add("pop");
   const tag = document.getElementById("mission-tag"), txt = document.getElementById("mission-txt"), sub = document.getElementById("mission-sub");
-  if (!m) { tag.textContent = "FREE ROAM"; txt.textContent = "DRIP CITY IS YOURS"; sub.textContent = "Stack cash. Chase fame. Don't get wasted."; return; }
-  tag.textContent = m.tag;
-  txt.textContent = m.txt;
-  let s = m.sub;
-  if (m.type === "cash") s = "Cash stacks: " + missionData.count + " / " + m.need;
-  if (m.type === "kills") s = "Haters down: " + missionData.count + " / " + m.need;
-  if (m.type === "survive") s = missionData.armed ? "Survive: " + Math.ceil(m.need - missionData.timer) + "s — keep moving!" : "Cause chaos to hit 3 stars, then survive";
-  sub.textContent = s;
+  const chip = document.getElementById("mission-chip");
+  if (!m) {
+    tag.textContent = "FREE ROAM"; txt.textContent = "DRIP CITY IS YOURS"; sub.textContent = "Stack cash. Chase fame. Don't get wasted.";
+    if (chip) chip.innerHTML = "<b>FREE ROAM</b> • DRIP CITY IS YOURS";
+  } else {
+    tag.textContent = m.tag;
+    txt.textContent = m.txt;
+    let s = m.sub;
+    if (m.type === "cash") s = "Cash stacks: " + missionData.count + " / " + m.need;
+    if (m.type === "kills") s = "Haters down: " + missionData.count + " / " + m.need;
+    if (m.type === "survive") s = missionData.armed ? "Survive: " + Math.ceil(m.need - missionData.timer) + "s — keep moving!" : "Cause chaos to hit 3 stars, then survive";
+    sub.textContent = s;
+    if (chip) { const p = missionProgressText(m); chip.innerHTML = "<b>" + m.tag + "</b> • " + m.txt + (p ? " • " + p : ""); }
+  }
+  const key = tag.textContent + "|" + txt.textContent;
+  if (key !== lastMissionKey) {
+    lastMissionKey = key;
+    wrap.classList.remove("chip");
+    wrap.classList.remove("pop"); void wrap.offsetWidth; wrap.classList.add("pop");
+    clearTimeout(missionChipTimer);
+    missionChipTimer = setTimeout(() => { wrap.classList.add("chip"); }, 2500);
+  }
 }
 function missionProgress(type, n) {
   const m = curMission(); if (!m || m.type !== type) return;
@@ -2320,7 +2457,7 @@ function render(now) {
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   const dark = darkness();
   // ground
-  ctx.fillStyle = "#191a26"; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = "#232433"; ctx.fillRect(0, 0, W, H);
   /* SWARM-1 camera widening: visible world width 390 rest -> ~465 cruise
      -> ~520 nitro (reference width = min viewport side). Zoom lambda 2.0.
      HUD is DOM, so it stays fixed-size while the world widens. */
@@ -2338,7 +2475,7 @@ function render(now) {
   const vx0 = cam.x - vwHalf - 60, vy0 = cam.y - vhHalf - 60, vx1 = cam.x + vwHalf + 60, vy1 = cam.y + vhHalf + 60;
 
   // plaza
-  ctx.fillStyle = "#123524";
+  ctx.fillStyle = "#17452e";
   ctx.beginPath(); ctx.arc(PLAZA.x, PLAZA.y, PLAZA.r, 0, TAU); ctx.fill();
   ctx.strokeStyle = "rgba(255,210,63,0.5)"; ctx.lineWidth = 3;
   ctx.beginPath(); ctx.arc(PLAZA.x, PLAZA.y, PLAZA.r - 8, 0, TAU); ctx.stroke();
@@ -2347,18 +2484,18 @@ function render(now) {
   ctx.fillText("CRANK PLAZA", PLAZA.x, PLAZA.y - PLAZA.r + 42);
 
   // roads
-  ctx.fillStyle = "#22222f";
+  ctx.fillStyle = "#30303f";
   for (let x = 0; x <= WORLD; x += BLOCK) if (x + ROAD > vx0 && x < vx1) ctx.fillRect(x, vy0 - 70, ROAD, (vy1 - vy0) + 140);
   for (let y = 0; y <= WORLD; y += BLOCK) if (y + ROAD > vy0 && y < vy1) ctx.fillRect(vx0 - 70, y, (vx1 - vx0) + 140, ROAD);
   // lane dashes
-  ctx.strokeStyle = "rgba(255,210,63,0.4)"; ctx.lineWidth = 3; ctx.setLineDash([26, 30]);
+  ctx.strokeStyle = "rgba(255,210,63,0.52)"; ctx.lineWidth = 3; ctx.setLineDash([26, 30]);
   ctx.beginPath();
   for (let x = ROAD / 2; x <= WORLD; x += BLOCK) if (x > vx0 && x < vx1) { ctx.moveTo(x, vy0 - 40); ctx.lineTo(x, vy1 + 40); }
   for (let y = ROAD / 2; y <= WORLD; y += BLOCK) if (y > vy0 && y < vy1) { ctx.moveTo(vx0 - 40, y); ctx.lineTo(vx1 + 40, y); }
   ctx.stroke(); ctx.setLineDash([]);
   /* wet-look asphalt: cool sheen bands down each road + hash-seeded puddles
      that catch a sky glint — two cheap rect/ellipse passes, no filters */
-  ctx.fillStyle = "rgba(140,190,255,0.05)";
+  ctx.fillStyle = "rgba(140,190,255,0.08)";
   for (let x = 0; x <= WORLD; x += BLOCK) if (x + ROAD > vx0 && x < vx1) ctx.fillRect(x + ROAD * 0.16, vy0 - 70, 13, (vy1 - vy0) + 140);
   for (let y = 0; y <= WORLD; y += BLOCK) if (y + ROAD > vy0 && y < vy1) ctx.fillRect(vx0 - 70, y + ROAD * 0.16, (vx1 - vx0) + 140, 13);
   for (let bx = Math.floor(vx0 / BLOCK) * BLOCK; bx < vx1; bx += BLOCK) {
@@ -2376,7 +2513,7 @@ function render(now) {
     }
   }
   // sidewalks
-  ctx.strokeStyle = "rgba(255,255,255,0.07)"; ctx.lineWidth = 8;
+  ctx.strokeStyle = "rgba(255,255,255,0.17)"; ctx.lineWidth = 8;
   for (let x = 0; x <= WORLD; x += BLOCK) if (x > vx0 - 20 && x < vx1 + 20) { ctx.strokeRect(x - 4, vy0 - 70, ROAD + 8, (vy1 - vy0) + 140); }
 
   // studio beacon
@@ -2396,7 +2533,7 @@ function render(now) {
     if (b.x + b.w < vx0 || b.x > vx1 || b.y + b.h < vy0 || b.y > vy1) continue;
     const isStudio = b.hue === 9;
     ctx.fillStyle = "rgba(0,0,0,0.45)"; ctx.fillRect(b.x + 7, b.y + 9, b.w, b.h);
-    ctx.fillStyle = isStudio ? "#3b2b5e" : ["#262338", "#2c2742", "#33272f", "#22303a"][b.hue % 4];
+    ctx.fillStyle = isStudio ? "#46346e" : ["#2f2c46", "#372f52", "#3d3238", "#2a3c48"][b.hue % 4];
     ctx.fillRect(b.x, b.y, b.w, b.h);
     /* cheap dimensional shading: sun-caught top + left edges, grounded base,
        inset roof line — flat rects only, zero per-frame gradients */
@@ -2603,7 +2740,7 @@ function render(now) {
   ctx.fillStyle = dark < 0.45 ? "rgba(255,166,66," + ((0.45 - dark) * 0.1) + ")" : "rgba(46,64,255," + ((dark - 0.45) * 0.07) + ")";
   ctx.fillRect(0, 0, W, H);
   if (dark > 0.03) {
-    ctx.fillStyle = "rgba(8,6,32," + (dark * 0.42) + ")"; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "rgba(8,6,32," + (dark * 0.32) + ")"; ctx.fillRect(0, 0, W, H);
     if (dark > 0.4) { // headlight cone
       ctx.save(); ctx.translate(px() + cam.shakeX, py() + cam.shakeY);
       ctx.rotate(player.angle);
@@ -2859,6 +2996,7 @@ const btnSound = document.getElementById("btn-sound");
 bindTap(btnSound, () => {
   AudioSys.init(); AudioSys.muted = !AudioSys.muted;
   btnSound.textContent = AudioSys.muted ? "SOUND OFF" : "SOUND ON";
+  btnSound.classList.toggle("muted", AudioSys.muted);
   if (AudioSys.musicBus) AudioSys.musicBus.gain.value = AudioSys.muted ? 0 : 0.9;
   if (AudioSys.muted) { AudioSys.siren(false); AudioSys.engineUpdate(0, false); }
 });
