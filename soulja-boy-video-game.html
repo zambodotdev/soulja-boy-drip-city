@@ -858,7 +858,7 @@
           <button id="btn-play" type="button">▶ TAP TO PLAY</button>
           <div class="poster-controls" id="poster-controls">You spawn in the lowrider, already rolling. Grab the cash, blast the haters, lose the cops.<br /><b>WASD / arrows</b> move &nbsp;•&nbsp; <b>SPACE</b> blast &nbsp;•&nbsp; <b>SHIFT</b> drift, <b>SHIFT+W</b> nitro &nbsp;•&nbsp; <b>H</b> hydraulics &nbsp;•&nbsp; <b>E</b> hop out / get in &nbsp;•&nbsp; <b>Q</b> Crank That</div>
           <div class="poster-fine">UNOFFICIAL FAN-MADE ARCADE TRIBUTE • FREE • RUNS IN YOUR BROWSER</div>
-          <div id="build-stamp">BUILD SWARM-1</div>
+          <div id="build-stamp">BUILD SWARM-2</div>
         </div>
       </div>
 
@@ -1193,8 +1193,20 @@ const keys = {};
 let mouseX = 0, mouseY = 0, mouseDown = false, mouseSeen = false;
 const joy = { active: false, id: -1, dx: 0, dy: 0 };
 const btnState = { fire: false, crank: false, car: false };
+/* SWARM-2 tap latch: input is sampled once per frame from held state, so a
+   tap that lands entirely inside one frame gap (fast thumbs, probe taps)
+   used to register NOTHING — no bullet, no movement. Every press now
+   guarantees ~0.13s of sampled input; holds behave exactly as before. */
+const MOVE_CODES = ["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+const keyLatch = {};
+let tapFireT = 0;
+function keyHeld(code) { return !!keys[code] || (keyLatch[code] > 0); }
 addEventListener("keydown", e => {
   keys[e.code] = true;
+  if (!e.repeat) {
+    if (MOVE_CODES.indexOf(e.code) >= 0) keyLatch[e.code] = 0.13;
+    if (e.code === "Space") tapFireT = Math.max(tapFireT, 0.13);
+  }
   if (["ArrowUp","ArrowDown","ArrowLeft","ArrowRight","Space"].includes(e.code)) e.preventDefault();
   if (state === "play") {
     if (e.code === "KeyQ") tryCrank();
@@ -1454,10 +1466,12 @@ function bigPop(main, sub) {
 function score() { return Math.floor(cash + fame * 10 + kills * 150); }
 
 /* ---------------- combat / actions ---------------- */
+let crankZapping = false;
 function tryCrank() {
   if (state !== "play" || paused) return false;
   if (crankMeter < 100) { addFloat(px(), py() - 52, "METER NOT FULL", "#ff5c7a", 16); AudioSys.hit(); return false; }
   crankMeter = 0;
+  crankZapping = true;
   const x = px(), y = py();
   AudioSys.crank(); shake(16); slowmo = 0.5; hitstop = Math.max(hitstop, 0.07);
   try { if (navigator.vibrate) navigator.vibrate(60); } catch (e) {}
@@ -1483,7 +1497,12 @@ function tryCrank() {
     }
   };
   zap(enemies); zap(cops);
-  for (const c of copCars) if (!c.dead && dist2(x, y, c.x, c.y) < R * R) { c.hp -= 95; hitCount++; burst(c.x, c.y, 12, "#9fd8ff", 260, 0.5, 5); if (c.hp <= 0) killEntity(c, true, true); }
+  /* SWARM-2: the shockwave is lethal to EVERYTHING in radius — cop cars
+     (130 HP) used to survive it at 35 HP, and civilian traffic was not
+     zapped at all. Now a full-meter Crank clears the whole circle. */
+  for (const c of copCars) if (!c.dead && dist2(x, y, c.x, c.y) < R * R) { c.hp -= 999; hitCount++; burst(c.x, c.y, 12, "#9fd8ff", 260, 0.5, 5); if (c.hp <= 0) killEntity(c, true, true); }
+  for (const t of traffic) if (!t.dead && dist2(x, y, t.x, t.y) < R * R) { t.dead = true; hitCount++; burst(t.x, t.y, 22, "#ffb0c8", 300, 0.7, 5); burst(t.x, t.y, 10, "#ffd23f", 200, 0.5, 4); addRing(t.x, t.y, "#ffffff", 110, 4); }
+  crankZapping = false;
   if (hitCount > 0) { fame += hitCount * 15; addFloat(x, y - 60, "CRANKED x" + hitCount, "#ff2e88", 22); crime(25); }
   missionProgress("crank", 1);
   updateHUD();
@@ -1585,7 +1604,8 @@ function fireBullet() {
   }
   if (onFoot) { aim += rr(-0.035, 0.035); lastAimA = aim; player.angle = aim; } // hair of spread, alive not robotic
   const spd = onFoot ? 1150 : 880;
-  bullets.push({ x: x + Math.cos(aim) * 26, y: y + Math.sin(aim) * 26, ox: x + Math.cos(aim) * 26, oy: y + Math.sin(aim) * 26, vx: Math.cos(aim) * spd, vy: Math.sin(aim) * spd, life: onFoot ? 0.5 : 0.55, foot: onFoot });
+  const muzzleOff = onFoot ? 12 : 26; // SWARM-2: on-foot muzzle starts at the gun, not past a point-blank target
+  bullets.push({ x: x + Math.cos(aim) * muzzleOff, y: y + Math.sin(aim) * muzzleOff, ox: x + Math.cos(aim) * muzzleOff, oy: y + Math.sin(aim) * muzzleOff, vx: Math.cos(aim) * spd, vy: Math.sin(aim) * spd, life: onFoot ? 0.5 : 0.55, foot: onFoot });
   shotsFired++;
   /* comic muzzle flash: star burst + spark cone + a flash frame the renderer draws */
   muzzleT = 0.05; muzzleA = aim;
@@ -1735,7 +1755,10 @@ function killEntity(e, isCop, isCarUnit) {
   const reward = Math.round(((e.boss ? 2000 : isCarUnit ? 150 : isCop ? 60 : 100) + comboBonus) * (e.boss ? 1 : chainMult())) + (onFootKill && !e.boss ? 250 : 0);
   if (!isCop && !isCarUnit) kills += 1;
   cash += reward; fame += e.boss ? 300 : 12;
-  crankMeter = Math.min(100, crankMeter + (e.boss ? 60 : 22));
+  /* SWARM-2: kills caused BY the Crank shockwave pay cash/fame but award
+     no meter — otherwise one Crank in a crowd refills itself to full and
+     can re-fire forever (probe-verified bug). */
+  if (!crankZapping) crankMeter = Math.min(100, crankMeter + (e.boss ? 60 : 22));
   burst(e.x, e.y, e.boss ? 70 : 22, e.boss ? "#ffd23f" : "#c8f542", 320, 0.8, 5);
   burst(e.x, e.y, 12, "#ff2e88", 220, 0.6, 4);
   sparkleBurst(e.x, e.y, "#ffe98a", e.boss ? 16 : 6);
@@ -1781,11 +1804,13 @@ function update(dt) {
   player.fireCd -= dt; player.hurtCd -= dt;
   if (timeAlive - lastCrime > 6 && lastCrime > 0) heat = Math.max(0, heat - dt * ((cops.length + copCars.length) === 0 ? 22 : 7));
 
+  for (const c in keyLatch) if (keyLatch[c] > 0) keyLatch[c] -= dt;
+  if (tapFireT > 0) tapFireT -= dt;
   let ix = 0, iy = 0;
-  if (keys.KeyA || keys.ArrowLeft) ix -= 1;
-  if (keys.KeyD || keys.ArrowRight) ix += 1;
-  if (keys.KeyW || keys.ArrowUp) iy -= 1;
-  if (keys.KeyS || keys.ArrowDown) iy += 1;
+  if (keyHeld("KeyA") || keyHeld("ArrowLeft")) ix -= 1;
+  if (keyHeld("KeyD") || keyHeld("ArrowRight")) ix += 1;
+  if (keyHeld("KeyW") || keyHeld("ArrowUp")) iy -= 1;
+  if (keyHeld("KeyS") || keyHeld("ArrowDown")) iy += 1;
   if (joy.active) { ix += joy.dx; iy += joy.dy; }
   const il = Math.hypot(ix, iy); if (il > 1) { ix /= il; iy /= il; }
 
@@ -1813,12 +1838,12 @@ function update(dt) {
     else if (carLaunchT >= 9 && speedMag0 < 40) carLaunchT = 0;
     else if (carLaunchT < 9) { carLaunchT += dt; if (carLaunchT > 0.45) carLaunchT = 9; }
     // Nitro: SHIFT+W (kept verbatim), double-tap / hold BLAST on touch. Needs any drive input.
-    const wantNitro = hasInput && nitro > 1 && ((shiftHeld && (keys.KeyW || keys.ArrowUp)) || nitroBurstT > 0 || (btnState.fire && blastHoldT > 0.35));
+    const wantNitro = hasInput && nitro > 1 && ((shiftHeld && (keyHeld("KeyW") || keyHeld("ArrowUp"))) || nitroBurstT > 0 || (btnState.fire && blastHoldT > 0.35));
     nitroOn = !!wantNitro;
     if (nitroOn) nitro = Math.max(0, nitro - dt * 42);
     else nitro = Math.min(100, nitro + dt * 15);
     // Drift is SHIFT alone (no W). It is the ONLY way the car slides.
-    const handbrake = shiftHeld && !nitroOn && !(keys.KeyW || keys.ArrowUp);
+    const handbrake = shiftHeld && !nitroOn && !(keyHeld("KeyW") || keyHeld("ArrowUp"));
     if (wasHandbrake && !handbrake) gripRec = 0.45;
     wasHandbrake = handbrake;
     if (gripRec > 0) gripRec -= d;
@@ -1968,14 +1993,14 @@ function update(dt) {
     const spd = tilt > 0.92 ? 398 : 368;
     player.vx = lerp(player.vx, ix * spd, Math.min(1, d * 19));
     player.vy = lerp(player.vy, iy * spd, Math.min(1, d * 19));
-    if (tilt > 0.12 && !(keys.Space || btnState.fire)) lastAimA = Math.atan2(iy, ix);
+    if (tilt > 0.12 && !(keys.Space || btnState.fire || tapFireT > 0)) lastAimA = Math.atan2(iy, ix);
     player.x += player.vx * d; player.y += player.vy * d;
     collideBuildings(player, 16);
     if (Math.abs(player.vx) + Math.abs(player.vy) > 30) { player.angle = Math.atan2(player.vy, player.vx); player.walkPh += d * 11; }
     if (car.hp < 220) car.hp = Math.min(220, car.hp + d * 2.5);
   }
 
-  const firing = keys.Space || mouseDown || btnState.fire;
+  const firing = keys.Space || mouseDown || btnState.fire || tapFireT > 0;
   if (firing && player.fireCd <= 0) { fireBullet(); player.fireCd = player.inCar ? 0.13 : 0.082; }
   if (muzzleT > 0) muzzleT -= dt;
   if (btnState.crank) { btnState.crank = false; tryCrank(); }
@@ -1990,7 +2015,14 @@ function update(dt) {
       for (const e of list) {
         if (e.dead) continue;
         const rad = e.rad + 5;
-        if (dist2(b.x, b.y, e.x, e.y) < rad * rad) {
+        /* SWARM-2 swept collision: test the segment the bullet actually
+           traveled this frame (spawn point -> new point), not just its end
+           point. Point sampling made point-blank targets unhittable: the
+           bullet spawns 26px out and steps ~19px/frame, jumping clean over
+           a hater standing on the player (probe-verified dead zone). */
+        const sx = b.x - b.ox, sy = b.y - b.oy, sl = sx * sx + sy * sy || 1;
+        let tt = ((e.x - b.ox) * sx + (e.y - b.oy) * sy) / sl; tt = tt < 0 ? 0 : tt > 1 ? 1 : tt;
+        if (dist2(b.ox + sx * tt, b.oy + sy * tt, e.x, e.y) < rad * rad) {
           b.life = 0;
           const footShot = !!b.foot;
           e.hp -= footShot ? 34 : 26;
@@ -2119,6 +2151,7 @@ function update(dt) {
     if (player.inCar && dd >= 54 && dd < 122 && Math.abs(car.speed) > 150 && c.nmT <= 0) {
       c.nmT = 1.6;
       const nb = 30 * chainMult(); cash += nb; fame += 4; nitro = Math.min(100, nitro + 14);
+      crankMeter = Math.min(100, crankMeter + 6); // SWARM-2: style charges the Crank too
       addFloat(c.x, c.y - 36, "CLOSE! +$" + nb, "#9fd8ff", 15);
       slowmo = Math.max(slowmo, 0.17); AudioSys.sparkle(); AudioSys.tone(1200, 0.14, "sine", 0.1, 300);
     }
@@ -2150,6 +2183,7 @@ function update(dt) {
     if (player.inCar && Math.abs(car.speed) > 125 && dd >= 54 * 54 && dd < 115 * 115 && t.nmT <= 0) {
       t.nmT = 1.6;
       const nb = 25 * chainMult(); cash += nb; fame += 3; nitro = Math.min(100, nitro + 12);
+      crankMeter = Math.min(100, crankMeter + 6); // SWARM-2: style charges the Crank too
       addFloat(t.x, t.y - 30, "NEAR MISS +$" + nb, "#22d3ee", 15);
       slowmo = Math.max(slowmo, 0.15); AudioSys.sparkle(); AudioSys.tone(1200, 0.14, "sine", 0.1, 300);
     }
@@ -2829,7 +2863,7 @@ bindTap(btnSound, () => {
   if (AudioSys.muted) { AudioSys.siren(false); AudioSys.engineUpdate(0, false); }
 });
 cv.addEventListener("pointermove", e => { mouseX = e.clientX; mouseY = e.clientY; mouseSeen = true; });
-cv.addEventListener("pointerdown", e => { if (e.pointerType === "mouse") mouseDown = true; });
+cv.addEventListener("pointerdown", e => { if (e.pointerType === "mouse") { mouseDown = true; tapFireT = Math.max(tapFireT, 0.13); } });
 addEventListener("pointerup", e => { if (e.pointerType === "mouse") mouseDown = false; });
 cv.addEventListener("contextmenu", e => e.preventDefault());
 /* ---- gesture shields (SWARM-1 fix 3): touchmove preventer is scoped to
@@ -2896,6 +2930,7 @@ function bindHold(id, prop) {
     e.preventDefault();
     activePointers.set(e.pointerId, { el: b, prop });
     btnState[prop] = true; b.classList.add("held");
+    if (prop === "fire") tapFireT = Math.max(tapFireT, 0.13); // SWARM-2: a tap still sprays
   });
   b.addEventListener("click", e => e.preventDefault());
 }
