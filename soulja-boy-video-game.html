@@ -934,18 +934,41 @@ function isRoad(x, y) {
   return mx < ROAD || my < ROAD;
 }
 function collideBuildings(e, rad) {
+  let hit = false;
   for (let i = 0; i < buildings.length; i++) {
     const b = buildings[i];
     const nx = clamp(e.x, b.x, b.x + b.w), ny = clamp(e.y, b.y, b.y + b.h);
     const dx = e.x - nx, dy = e.y - ny, d2 = dx * dx + dy * dy;
     if (d2 < rad * rad) {
-      if (d2 < 0.001) { e.x = b.x - rad; continue; }
+      hit = true;
+      if (d2 < 0.001) {
+        // centre inside the box: push out through the nearest face (never stick)
+        const dl = e.x - b.x, dr = (b.x + b.w) - e.x, dtp = e.y - b.y, db = (b.y + b.h) - e.y;
+        const m = Math.min(dl, dr, dtp, db);
+        if (m === dl) e.x = b.x - rad; else if (m === dr) e.x = b.x + b.w + rad;
+        else if (m === dtp) e.y = b.y - rad; else e.y = b.y + b.h + rad;
+        if (e.vx !== undefined) { e.vx *= 0.55; e.vy *= 0.55; }
+        continue;
+      }
       const d = Math.sqrt(d2), push = (rad - d) / d;
+      const nX = dx / d, nY = dy / d;
       e.x += dx * push; e.y += dy * push;
-      if (e.vx !== undefined) { e.vx *= 0.4; e.vy *= 0.4; }
+      if (e.vx !== undefined) {
+        // glance off: cancel only the into-wall component, keep the
+        // tangential slide, scrub overall speed. Heading is NEVER touched
+        // here, so a wall can never spin the car.
+        const vn = e.vx * nX + e.vy * nY;
+        if (vn < 0) { e.vx -= vn * nX * 1.08; e.vy -= vn * nY * 1.08; }
+        e.vx *= 0.74; e.vy *= 0.74;
+      }
     }
   }
-  e.x = clamp(e.x, rad, WORLD - rad); e.y = clamp(e.y, rad, WORLD - rad);
+  // world bounds: same glance treatment, no angle change
+  if (e.x <= rad || e.x >= WORLD - rad || e.y <= rad || e.y >= WORLD - rad) {
+    e.x = clamp(e.x, rad, WORLD - rad); e.y = clamp(e.y, rad, WORLD - rad);
+  }
+  e._hitWall = hit;
+  return hit;
 }
 
 /* ---------------- audio (synth SFX + beat) ---------------- */
@@ -1205,6 +1228,7 @@ let chain = 0, chainT = 0, driftAcc = 0;
 let nitro = 100, nitroOn = false, blastHoldT = 0, lastBlastTap = -9, nitroBurstT = 0;
 let muzzleT = 0, muzzleA = 0, lastAimA = 0, shotsFired = 0, footKillFlash = 0;
 let steerSm = 0, gripRec = 0, wasHandbrake = false, zoomSm = 1, lastRenderT = 0;
+let camLeadX = 0, camLeadY = 0;
 const dampF = (a, b, l, dt) => lerp(a, b, 1 - Math.exp(-l * dt)); // frame-rate independent smoothing
 /* ---------------- persistence (localStorage, try/catch — silently no-ops where blocked) ---------------- */
 const Store = {
@@ -1327,7 +1351,7 @@ function resetGame() {
   enemies = []; cops = []; copCars = []; bullets = []; ebullets = []; pickups = []; parts = []; floats = [];
   rings = []; marks = []; traffic = [];
   combo = 0; comboT = 0; hitstop = 0; chain = 0; chainT = 0; driftAcc = 0;
-  steerSm = 0; gripRec = 0; wasHandbrake = false; zoomSm = 1;
+  steerSm = 0; gripRec = 0; wasHandbrake = false; zoomSm = 1; camLeadX = 0; camLeadY = 0;
   for (let i = 0; i < 9; i++) spawnTraffic(true);
   cash = 0; fame = 0; kills = 0; crankMeter = 55; heat = 0; lastCrime = -99; timeAlive = 0;
   dayT = 0.32; missionIdx = 0; bossRef = null; endless = false; spawnT = 0; copT = 0; slowmo = 0;
@@ -1721,51 +1745,102 @@ function update(dt) {
   const il = Math.hypot(ix, iy); if (il > 1) { ix /= il; iy /= il; }
 
   if (player.inCar) {
-    const fwd = -iy, steer = ix;
+    /* ================================================================
+       CLEAN POINT-AND-GO MODEL (overhaul)
+       One rule everywhere: the input vector IS the travel direction.
+       Stick push direction = car travel direction. WASD/arrows set the
+       same 8-way vector. Throttle = how far the vector is pushed.
+       Velocity chases a desired velocity; the nose chases the same
+       direction with fast damped steering. No speed-gated steering,
+       no tank turns, no fishtail — grip is structural, drift is opt-in.
+       ================================================================ */
     const shiftHeld = !!(keys.ShiftLeft || keys.ShiftRight);
-    /* NITRO: SHIFT+W on desktop; on touch, hold BLAST while driving or
-       double-tap BLAST for a burst. Drains the tank, regens when cruising. */
     if (btnState.fire) { blastHoldT += dt; if (blastHoldT < 0.05 && timeAlive - lastBlastTap < 0.32) nitroBurstT = 0.9; }
     else { if (blastHoldT > 0 && blastHoldT < 0.3) lastBlastTap = timeAlive; blastHoldT = 0; }
     if (nitroBurstT > 0) nitroBurstT -= dt;
-    const wantNitro = player.inCar && fwd > 0 && nitro > 1 && ((shiftHeld && (keys.KeyW || keys.ArrowUp || iy < -0.3)) || nitroBurstT > 0 || (btnState.fire && blastHoldT > 0.35));
-    nitroOn = wantNitro;
+    const inputMag = clamp(Math.hypot(ix, iy), 0, 1);
+    const hasInput = inputMag > 0.09;
+    const inputAng = hasInput ? Math.atan2(iy, ix) : car.angle;
+    // Nitro: SHIFT+W (kept verbatim), double-tap / hold BLAST on touch. Needs any drive input.
+    const wantNitro = hasInput && nitro > 1 && ((shiftHeld && (keys.KeyW || keys.ArrowUp)) || nitroBurstT > 0 || (btnState.fire && blastHoldT > 0.35));
+    nitroOn = !!wantNitro;
     if (nitroOn) nitro = Math.max(0, nitro - dt * 42);
     else nitro = Math.min(100, nitro + dt * 15);
-    const handbrake = shiftHeld && !nitroOn;
-    if (wasHandbrake && !handbrake) gripRec = 0.5; // clean drift recovery window
+    // Drift is SHIFT alone (no W). It is the ONLY way the car slides.
+    const handbrake = shiftHeld && !nitroOn && !(keys.KeyW || keys.ArrowUp);
+    if (wasHandbrake && !handbrake) gripRec = 0.45;
     wasHandbrake = handbrake;
     if (gripRec > 0) gripRec -= d;
-    const grip = handbrake ? 1.9 : gripRec > 0 ? 6.6 : 5.2; // extra bite right after a drift, then settles
-    /* buttery launch curve: strong off the line, tapering as speed builds */
-    const spdR = clamp(Math.abs(car.speed) / 660, 0, 1);
-    const accel = fwd > 0 ? (nitroOn ? 1250 : 880 * (1.14 - spdR * 0.52)) : fwd < 0 ? -360 : 0;
-    car.speed = clamp(car.speed + accel * d, -260, nitroOn ? 830 : 660);
-    if (fwd === 0) car.speed = dampF(car.speed, 0, 1.7, d);
-    /* steering: smoothed input (no keyboard jerk), speed-shaped rate —
-       eager at low speed, planted at high speed, always weighty */
-    steerSm = dampF(steerSm, steer, joy.active ? 26 : 15, d);
-    const steerAuthority = 0.45 + 0.55 * clamp(Math.abs(car.speed) / 170, 0, 1);
-    const steerRate = handbrake ? 3.55 : nitroOn ? 2.15 : lerp(2.95, 2.1, spdR);
-    if (Math.abs(car.speed) > 12) car.angle += steerSm * d * steerRate * steerAuthority * (car.speed >= 0 ? 1 : -1);
+
+    const maxSpeed = nitroOn ? 830 : 660;
+    // Desired velocity: direction = input direction, magnitude = push * max.
+    // Gentle push = slow roll, full push = full speed. No input = 0 (coast to stop).
+    const desiredVx = hasInput ? ix * maxSpeed : 0;
+    const desiredVy = hasInput ? iy * maxSpeed : 0;
+
+    /* --- steering: nose turns toward the input direction, fast + damped ---
+       Independent of speed, so the car answers at a crawl and at full
+       speed alike. Turn is exponentially damped (no overshoot, no spin)
+       and rate-capped so a 180 flick is a clean sweep (~0.35s), never a snap. */
+    let angDiff = 0;
+    if (hasInput) {
+      angDiff = ((inputAng - car.angle + Math.PI * 3) % TAU) - Math.PI;
+      const steerLambda = handbrake ? 13 : 11.5;
+      let turn = angDiff * (1 - Math.exp(-steerLambda * d));
+      const maxTurn = (handbrake ? 10 : 8.2) * d;
+      turn = clamp(turn, -maxTurn, maxTurn);
+      car.angle += turn;
+      steerSm = turn / Math.max(d, 0.001); // kept for any legacy readers
+    } else {
+      steerSm = dampF(steerSm, 0, 12, d);
+    }
+
+    /* --- velocity: chase desired velocity, grip-first ---
+       Braking (desired opposite current travel) gets the strongest pull,
+       so pulling the stick back scrubs speed first, stops, then reverses
+       cleanly along the new direction. Cruising accel is firm but smooth.
+       While drifting the chase loosens — that looseness IS the slide. */
+    let velLambda;
+    if (!hasInput) velLambda = 2.6;                       // gentle, predictable coast-down
+    else if (handbrake) velLambda = 1.7;                  // loose: velocity lags heading = slide
+    else if (gripRec > 0) velLambda = 9;                  // bite the instant drift is released
+    else {
+      const dot = car.vx * desiredVx + car.vy * desiredVy;
+      velLambda = dot < -8000 ? 8 : 5.2;                  // hard clean brake / reverse, else drive
+    }
+    car.vx = dampF(car.vx, desiredVx, velLambda, d);
+    car.vy = dampF(car.vy, desiredVy, velLambda, d);
+
+    /* --- structural grip: kill lateral velocity unless drifting ---
+       Only applied when the nose is already roughly on the input (small
+       angDiff). During a big direction change the velocity chase above
+       handles the brake/turn, so grip never fights a U-turn or reverse. */
+    const fx = Math.cos(car.angle), fy = Math.sin(car.angle);
+    const latX = -fy, latY = fx;
+    let vL = car.vx * latX + car.vy * latY;
+    if (!handbrake && hasInput && Math.abs(angDiff) < 1.15) {
+      const gripLambda = gripRec > 0 ? 16 : 12;
+      vL = dampF(vL, 0, gripLambda, d);
+      const vF2 = car.vx * fx + car.vy * fy;
+      car.vx = fx * vF2 + latX * vL;
+      car.vy = fy * vF2 + latY * vL;
+    }
+    // signed forward speed (for HUD, run-overs, near-miss, engine pitch)
+    car.speed = car.vx * fx + car.vy * fy;
+    // dead-stop hygiene: no micro-creep or jitter when parked
+    if (!hasInput && Math.hypot(car.vx, car.vy) < 7) { car.vx *= 0.82; car.vy *= 0.82; if (Math.hypot(car.vx, car.vy) < 1.5) { car.vx = 0; car.vy = 0; car.speed = 0; } }
+    // visual slip: tiny in grip, visible only in a real drift
+    car.slip = dampF(car.slip || 0, clamp(vL * (handbrake ? 0.0016 : 0.0009), handbrake ? -0.3 : -0.14, handbrake ? 0.3 : 0.14), 10, d);
+
     if (nitroOn) {
       car.exhaustT -= d;
       if (car.exhaustT <= 0) {
         car.exhaustT = 0.02;
-        const fx2 = Math.cos(car.angle), fy2 = Math.sin(car.angle);
-        if (parts.length < 380) parts.push({ x: car.x - fx2 * 50, y: car.y - fy2 * 50, vx: -fx2 * 260 + rr(-30, 30), vy: -fy2 * 260 + rr(-30, 30), life: 0.3, maxLife: 0.3, color: rnd() < 0.5 ? "#22d3ee" : "#ff2e88", size: rr(5, 9), drag: 1, grav: 0 });
+        if (parts.length < 380) parts.push({ x: car.x - fx * 50, y: car.y - fy * 50, vx: -fx * 260 + rr(-30, 30), vy: -fy * 260 + rr(-30, 30), life: 0.3, maxLife: 0.3, color: rnd() < 0.5 ? "#22d3ee" : "#ff2e88", size: rr(5, 9), drag: 1, grav: 0 });
       }
-      if (Math.random() < d * 9) shake(1.2);
+      // no camera shake from nitro/steering — speed alone sells it (zoom kick stays)
     }
-    const fx = Math.cos(car.angle), fy = Math.sin(car.angle);
-    const latX = -fy, latY = fx;
-    let vF = car.vx * fx + car.vy * fy, vL = car.vx * latX + car.vy * latY;
-    vF = dampF(vF, car.speed, 5.2, d);
-    vL = lerp(vL, 0, Math.min(1, d * grip));
-    /* visual slip angle: the body yaws a hair into the slide — pure feel, no physics change */
-    car.slip = dampF(car.slip || 0, clamp(vL * 0.0013, -0.26, 0.26), 11, d);
-    car.vx = fx * vF + latX * vL; car.vy = fy * vF + latY * vL;
-    const preX = car.x, preY = car.y;
+    const preSpeed = Math.hypot(car.vx, car.vy);
     car.x += car.vx * d; car.y += car.vy * d;
     car.bounce = Math.abs(car.speed) > 30 ? Math.sin(timeAlive * 22) * 1.6 : Math.sin(timeAlive * 6) * 1.1;
     if (car.hydroT > 0) {
@@ -1774,9 +1849,15 @@ function update(dt) {
       car.hopY = Math.abs(Math.sin(hp2 * Math.PI * 3)) * 14 * (1 - hp2 * 0.5);
       if (Math.random() < d * 22) burst(car.x + rr(-24, 24), car.y + 15, 1, "rgba(205,185,255,0.65)", 70, 0.3, 4);
     } else car.hopY = Math.max(0, (car.hopY || 0) - d * 70);
-    collideBuildings(car, 27);
-    if ((preX !== car.x || preY !== car.y) && Math.abs(car.speed) > 250) { car.speed *= 0.45; shake(4); AudioSys.hit(); burst(car.x, car.y, 8, "#ffd23f", 180, 0.35, 4); }
-    if (Math.abs(vL) > 95 || (handbrake && Math.abs(car.speed) > 130)) {
+    const hitWall = collideBuildings(car, 27);
+    if (hitWall) {
+      // collideBuildings already glanced + scrubbed velocity; resync speed,
+      // feedback only at real pace, heading untouched (no spin, no stick)
+      car.speed = car.vx * Math.cos(car.angle) + car.vy * Math.sin(car.angle);
+      if (preSpeed > 260) { shake(3.5); AudioSys.hit(); burst(car.x, car.y, 7, "#ffd23f", 170, 0.32, 4); }
+    }
+    const sliding = handbrake && Math.hypot(car.vx, car.vy) > 140 && Math.abs(vL) > 70;
+    if (sliding) {
       driftAcc += d;
       if (driftAcc >= 0.35) {
         driftAcc = 0;
@@ -1794,8 +1875,8 @@ function update(dt) {
         }
         if (marks.length > 240) marks.splice(0, marks.length - 240);
       }
-    }
-    if (fwd > 0 && car.speed > 235) {
+    } else if (driftAcc > 0) driftAcc = Math.max(0, driftAcc - d * 2);
+    if (hasInput && Math.hypot(car.vx, car.vy) > 235) {
       car.exhaustT -= d;
       if (car.exhaustT <= 0) {
         car.exhaustT = 0.045;
@@ -1986,7 +2067,8 @@ function update(dt) {
     if (player.inCar && Math.abs(car.speed) > 110 && dd < 54 * 54) {
       t.dead = true;
       cash += 50; crime(20); shake(8);
-      car.speed *= 0.55;
+      // scrub via velocity (authoritative in the point-and-go model) — glance, no spin
+      car.vx *= 0.55; car.vy *= 0.55; car.speed *= 0.55;
       burst(t.x, t.y, 26, "#ffb0c8", 300, 0.7, 5); burst(t.x, t.y, 10, "#ffd23f", 200, 0.5, 4);
       addRing(t.x, t.y, "#ffffff", 110, 4);
       addFloat(t.x, t.y - 26, "WRECKED! +$50", "#ffd23f", 16);
@@ -2024,11 +2106,19 @@ function update(dt) {
   for (const f of floats) { f.life -= dt * 0.75; f.y += f.vy * dt; }
   floats = floats.filter(f => f.life > 0);
 
-  /* camera: exponential-damped follow (no jitter, no snap at any frame rate),
-     lead grows with speed so corners and pace open up ahead of the car */
-  const lead = player.inCar ? 0.1 + clamp(Math.abs(car.speed) / 660, 0, 1) * 0.13 : 0.08;
-  cam.x = dampF(cam.x, px() + (player.inCar ? car.vx : player.vx) * lead, 4.6, dt);
-  cam.y = dampF(cam.y, py() + (player.inCar ? car.vy : player.vy) * lead, 4.6, dt);
+  /* camera: rock-steady follow. The lead itself is damped on its own
+     channel first (so a steering flick can't jerk the frame), capped
+     small, and the follow is firm exponential damping — no jitter,
+     no snap, no shake from steering at any frame rate. */
+  const rawLeadX = (player.inCar ? car.vx : player.vx) * 0.07;
+  const rawLeadY = (player.inCar ? car.vy : player.vy) * 0.07;
+  const leadLen = Math.hypot(rawLeadX, rawLeadY), maxLead = 52;
+  const clLeadX = leadLen > maxLead ? rawLeadX / leadLen * maxLead : rawLeadX;
+  const clLeadY = leadLen > maxLead ? rawLeadY / leadLen * maxLead : rawLeadY;
+  camLeadX = dampF(camLeadX, clLeadX, 3.2, dt);
+  camLeadY = dampF(camLeadY, clLeadY, 3.2, dt);
+  cam.x = dampF(cam.x, px() + camLeadX, 6.2, dt);
+  cam.y = dampF(cam.y, py() + camLeadY, 6.2, dt);
   cam.x = clamp(cam.x, W / 2 - 240, WORLD - W / 2 + 240); cam.y = clamp(cam.y, H / 2 - 240, WORLD - H / 2 + 240);
   cam.shake = Math.max(0, cam.shake - dt * 34);
   cam.shakeX = rr(-1, 1) * cam.shake; cam.shakeY = rr(-1, 1) * cam.shake;
@@ -2134,7 +2224,7 @@ function render(now) {
      smoothed over ~200ms so it swells and settles, never steps */
   const spdN = (player && player.inCar && car) ? clamp(Math.abs(car.speed) / 830, 0, 1) : 0;
   const rdt = lastRenderT ? Math.min(0.05, (now - lastRenderT) / 1000) : 0.016; lastRenderT = now;
-  zoomSm = dampF(zoomSm, 1 + spdN * spdN * 0.085 + (nitroOn ? 0.035 : 0), 7, rdt);
+  zoomSm = dampF(zoomSm, 1 + spdN * spdN * 0.085 + (nitroOn ? 0.035 : 0), 4.2, rdt);
   const zoom = zoomSm;
   if (Math.abs(zoom - 1) > 0.0005) { ctx.translate(W / 2, H / 2); ctx.scale(zoom, zoom); ctx.translate(-W / 2, -H / 2); }
   const ox = -cam.x + W / 2 + cam.shakeX, oy = -cam.y + H / 2 + cam.shakeY;
